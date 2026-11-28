@@ -36,6 +36,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
+          # libsdl2-dev brings the X11, Wayland and audio headers that .deps/SDL2 is compiled against.
           sudo apt-get install -y libsdl2-dev libgl-dev ninja-build
       - name: Run Python checks
         run: python -m unittest discover -s tests -v
@@ -67,11 +68,25 @@ jobs:
           from pathlib import Path
 
           expected = {os.environ["EXECUTABLE"], "config.ini", "README.md", "LICENSE", "THIRD_PARTY.md", "licenses"}
-          if os.environ["EXECUTABLE"].endswith(".exe"):
-              expected.add("SDL2.dll")
           actual = {path.name for path in Path(".").iterdir()}
           if actual != expected:
               raise SystemExit(f"Unexpected package contents: {sorted(actual ^ expected)}")
+          if os.environ["EXECUTABLE"].endswith(".exe"):
+              # src/smb3.rc.in: Windows shows these file properties and antivirus heuristics read them.
+              executable = Path(os.environ["EXECUTABLE"]).read_bytes()
+              if "SMB3 Remastered PC".encode("utf-16-le") not in executable:
+                  raise SystemExit("smb3.exe has no version information")
+              # Players must not need the Visual C++ Redistributable (CMAKE_MSVC_RUNTIME_LIBRARY).
+              for runtime in (b"VCRUNTIME140", b"MSVCP140"):
+                  if runtime in executable:
+                      raise SystemExit(f"smb3.exe imports {runtime.decode()}.dll")
+          else:
+              # SDL is compiled in (.deps/SDL2): players must not need libSDL2 installed.
+              import subprocess
+              needed = subprocess.run(["readelf", "-d", os.environ["EXECUTABLE"]], check=True,
+                                      capture_output=True, text=True).stdout
+              if "libSDL2" in needed:
+                  raise SystemExit("smb3 needs libSDL2 from the system")
           PY
           python -c "from pathlib import Path; Path('invalid.nes').write_bytes(b'NES\x1a' + bytes(393228))"
           status=0

@@ -1,0 +1,30 @@
+// Windows file properties for smb3.exe. Numbers stand for the winver.h names so no SDK header is needed:
+// 0x3F VS_FFI_FILEFLAGSMASK, 0x40004 VOS_NT_WINDOWS32, 0x1 VFT_APP.
+1 VERSIONINFO
+FILEVERSION @PROJECT_VERSION_MAJOR@,@PROJECT_VERSION_MINOR@,@PROJECT_VERSION_PATCH@,0
+PRODUCTVERSION @PROJECT_VERSION_MAJOR@,@PROJECT_VERSION_MINOR@,@PROJECT_VERSION_PATCH@,0
+FILEFLAGSMASK 0x3FL
+FILEFLAGS 0x0L
+FILEOS 0x40004L
+FILETYPE 0x1L
+FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "SMB3 PC contributors"
+            VALUE "FileDescription", "SMB3 Remastered PC"
+            VALUE "FileVersion", "@PROJECT_VERSION@"
+            VALUE "InternalName", "smb3"
+            VALUE "LegalCopyright", "Copyright (c) 2026 SMB3 PC contributors. MIT License."
+            VALUE "OriginalFilename", "smb3.exe"
+            VALUE "ProductName", "SMB3 Remastered PC"
+            VALUE "ProductVersion", "@PROJECT_VERSION@"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

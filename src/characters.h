@@ -165,7 +165,8 @@ inline int map_pose(unsigned power, uint8_t tile, uint8_t attributes, bool twirl
 }
 
 inline bool campaign_pose(unsigned form, unsigned frame, bool swimming) {
-    if (form >= 3 || frame == 0x43 || frame == 0x18) return true;
+    // The SMB1-style Small/Big/Fire sheets have no slope slide ($31, $33); their nearest cell is Crouch.
+    if (form >= 3 || frame == 0x43 || frame == 0x18 || frame == 0x31 || frame == 0x33) return true;
     if (form == 0)
         return frame == 0x2e || frame == 0x2f || frame == 0x42 || (frame >= 0x4c && frame <= 0x4e);
     return (frame >= 0x29 && frame <= 0x2d && frame != 0x2c) ||

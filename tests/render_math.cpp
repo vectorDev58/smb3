@@ -135,6 +135,11 @@ int main() {
     check_practice_levels();
     check_resource_packs();
     check_widescreen_effects();
+    // Toad houses fill their void with the stud wall; map pipes only extend theirs.
+    assert(smb3::closed_room_wall(7) == 0xe6 && smb3::closed_room_wall(14) == 0xab);
+    assert(smb3::closed_room_wall(1) < 0 && smb3::closed_room_wall(13) < 0);
+    assert(smb3::room_void(7, 0x09) && smb3::room_void(7, 0x42) && !smb3::room_void(7, 0x48));
+    assert(!smb3::room_void(14, 0x86)); // The pipe passage stays open.
     smb3::FrontendFlow flow;
     assert(flow.intro_buttons(0x20, 0) == 0);
     flow.skip_intro = true;
@@ -297,6 +302,8 @@ int main() {
     assert(smb3::reference_cell(0, 0x0b, false, false) == 0);
     assert(smb3::reference_cell(0, 0x4b, false, false) == 15);
     assert(smb3::reference_cell(1, 0x0f, false, false) == 1);
+    assert(smb3::campaign_pose(0, 0x33, false) && smb3::campaign_pose(1, 0x31, false) &&
+           smb3::campaign_pose(2, 0x31, false) && !smb3::campaign_pose(1, 0x0f, false));
     assert(smb3::reference_cell(1, 0x0e, false, false) == 0);
     assert(smb3::reference_cell(0, 0x3e, true, false) != smb3::reference_cell(0, 0x3f, true, false));
     assert(smb3::reference_cell(1, 0x34, false, true) != smb3::reference_cell(1, 0x34, false, false));
@@ -349,6 +356,21 @@ int main() {
     assert(smb3::dim(0x8081a0ff, 128) == 0x80415080);
     const auto cave = smb3::level_backdrop(0, 3, 3, 0x20, 0x0f, 0);
     assert(cave.scenery == smb3::Scenery::Underground && !cave.sky && !cave.fallback_clouds);
+    assert(!cave.hills && cave.landform == smb3::Landform::Cliffs);
+    // 3-4 and 6-8 use the underground tiles under a light sky ($37, $3C).
+    assert(smb3::level_backdrop(2, 14, 19, 0x90, 0x37, 0).scenery != smb3::Scenery::Underground);
+    assert(smb3::level_backdrop(7, 14, 19, 0x20, 0x0f, 0).scenery == smb3::Scenery::Underground);
+    assert(smb3::lava_tile(2, 0x94) && smb3::lava_tile(2, 0x95) && !smb3::lava_tile(1, 0x94));
+    int embers = 0, previous_dy = 1;
+    for (int tick = 0; tick < 200; ++tick) {
+        smb3::Ember ember;
+        if (!smb3::lava_ember(5, 0, tick, ember)) { previous_dy = 1; continue; }
+        ++embers;
+        assert(ember.dy <= 0 && ember.dy <= previous_dy && ember.dx >= -1 && ember.dx <= 14);
+        assert((ember.size == 1 || ember.size == 2) && ember.color >> 24 <= 230);
+        previous_dy = ember.dy;
+    }
+    assert(embers > 40 && embers < 200); // Each ember rests below the surface between rises.
     const auto water = smb3::level_backdrop(2, 6, 6, 0x30, 0x12, 1);
     assert(water.atmosphere == smb3::Atmosphere::Bubbles && water.sky_frame_ticks == 30);
     assert(smb3::level_backdrop(5, 12, 12, 0x10, 0x31, 0).atmosphere == smb3::Atmosphere::Snow);

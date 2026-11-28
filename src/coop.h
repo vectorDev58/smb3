@@ -21,13 +21,14 @@
 namespace smb3 {
 // Per-player RAM from Southbird's disassembly. Pad_Holding and Pad_Input come first.
 // Player_Bounce, Player_BounceDir and Player_BounceObj ($57C-$57E) stay shared: they hand a bumped
-// block to the object that bounces it and releases its item, whoever hit it.
+// block to the object that bounces it and releases its item, whoever hit it. So does Player_PartDetEn ($58B):
+// the spike-ceiling room sets it for its floor, which both players and the objects stand on.
 inline constexpr uint16_t CoopRam[] = {
     0x17, 0x18, 0x75, 0x87, 0x90, 0xa2, 0xab, 0xb4, 0xbd, 0xcf, 0xd8, 0xe6, 0xe7, 0xe8, 0xec, 0xed, 0xee, 0xef,
     0xf0, 0xf1, 0x3dd, 0x41f, 0x420, 0x511, 0x512, 0x513, 0x515, 0x517, 0x544, 0x545, 0x546, 0x54f, 0x550,
     0x551, 0x552, 0x553, 0x554, 0x555, 0x556, 0x557, 0x558, 0x559, 0x569, 0x56b, 0x56c, 0x56d, 0x56e, 0x56f,
     0x570, 0x573, 0x574, 0x575, 0x576, 0x577, 0x578, 0x579, 0x57a, 0x57b, 0x583, 0x585,
-    0x587, 0x588, 0x589, 0x58a, 0x58b, 0x58c, 0x58d, 0x6a4, 0x6a5, 0x6b6, 0x74d, 0x75f};
+    0x587, 0x588, 0x589, 0x58a, 0x58c, 0x58d, 0x6a4, 0x6a5, 0x6b6, 0x74d, 0x75f};
 constexpr size_t CoopRamSize = sizeof CoopRam / sizeof CoopRam[0];
 constexpr int coop_index(uint16_t address) {
     for (size_t i = 0; i < CoopRamSize; ++i) if (CoopRam[i] == address) return int(i);
@@ -39,6 +40,7 @@ enum CoopIndex { PadHolding = 0, PadInput = 1, XHi = 2, YHi = 3, X = 4, Y = 5, S
 static_assert(CoopRam[XHi] == 0x75 && CoopRam[Y] == 0xa2 && CoopRam[SpriteY] == 0xb4 && CoopRam[Suit] == 0xed &&
               CoopRam[Flip] == 0xef && CoopRam[Dying] == 0xf1 && CoopRam[AboveTop] == 0x544 &&
               CoopRam[FlashInv] == 0x552, "CoopIndex must match CoopRam");
+static_assert(coop_index(0x58b) < 0, "Player_PartDetEn is the spike-ceiling room's, shared by both players");
 constexpr int CoopGhostFrames = 300; // Wonder gives a ghost five seconds.
 enum class CoopPass : uint8_t { Idle, Lead, Partner };
 
@@ -196,8 +198,13 @@ inline void coop_update_away(const uint8_t *ram) {
 }
 
 // The camera follows the lead. A partner who walks against a screen edge stops there, like the
-// lead; one the screen leaves behind floats back in a bubble instead of being dragged into walls.
+// lead; one the screen leaves behind floats back in a bubble, keeping its suit, instead of being
+// dragged into walls. So does one left below the screen while the lead climbs or flies, where the
+// ROM would see a fall into a pit next frame (Player_SpriteY $C0-$CF) although the level goes on below.
 inline void coop_keep_in_view(const uint8_t *ram) {
+    const int top = ram[0x542] * 256 + ram[0x543];      // Level_VertScrollH, Level_VertScroll
+    const int lowest = ram[0x3ef] ? ram[0x22] * 0xf0 : 0xef; // Its lowest value: VertLevel_ScreenH/L of the last screen, or $EF
+    if (!coop.partner[AboveTop] && (coop.partner[SpriteY] & 0xf0) == 0xc0 && top < lowest) { coop_send_bubble(); return; }
     if (ram[0x3ef]) { coop.partner[XHi] = 0; return; } // Vertical rooms are one screen wide, as Player_DoScrolling keeps them.
     const CoopView view = coop_view(ram);
     const int left = view.left + 8, right = view.right - 24;
@@ -294,6 +301,10 @@ inline int coop_player_done(const uint8_t *ram) {
             } else coop_keep_in_view(ram);
             if (palette_changed) coop_queue_palette(ram); // The partner's suit change set its palette.
         }
+        // After Player_Update the ROM counts down Event_Countdown and the seven bytes after it (PRG008_A1DE) for the
+        // player in RAM only: the partner's tail wag, fire, power meter and tail attack count down here.
+        for (uint16_t address = 0x511; address <= 0x517; ++address)
+            if (const int i = coop_index(address); i >= 0 && coop.partner[i]) --coop.partner[i];
     }
     coop.pass = CoopPass::Idle;
     return 0;
@@ -354,6 +365,48 @@ inline int coop_die(const uint8_t *ram) {
     if (!coop_partner_active() || time_up) return 0;
     coop.lead_died = 1;
     return 1;
+}
+
+// Before the crush test of Player_Update (A = Player_SpriteX, crushed from $F8): the screen's edge never
+// crushes the partner, which would cost its suit. coop_keep_in_view sends one left behind to a bubble.
+inline bool coop_spare_partner() {
+    if (coop.pass != CoopPass::Partner) return false;
+    CycModRegs registers{};
+    cyc_mod_regs(&registers);
+    registers.a = 128;
+    cyc_mod_set_regs(&registers);
+    return true;
+}
+
+// PlayerPlatform_Collide, which every log and lift calls: as in Wonder, a platform carries both players.
+// The object met the nearer one, so the other runs it too, swapped in, and the carry (somebody stands on
+// it, so a falling log falls) counts either. Without this, a partner whose bubble pops on the lead's log
+// takes the log from the lead, and both fall.
+constexpr uint16_t CoopPlatformCollide = 0xBAA7;
+inline int coop_platform(const uint8_t *ram) {
+    static bool inside = false; // The committed calls reach this hook again.
+    if (inside || !coop_in_level(ram) || coop.pass != CoopPass::Idle || !coop_partner_active()) return 0;
+    inside = true;
+    CycModRegs saved{}, call{};
+    cyc_mod_regs(&saved);
+    call = saved;
+    coop_exchange();
+    const bool other = cyc_mod_call_commit_hooked(CoopPlatformCollide, &call) && (call.p & 1);
+    coop_exchange();
+    call = saved;
+    const bool done = cyc_mod_call_commit_hooked(CoopPlatformCollide, &call);
+    inside = false;
+    if (!done) return 0; // The ROM's own call, for the player in RAM.
+    if (other) call.p |= 1;
+    cyc_mod_set_regs(&call);
+    return 1;
+}
+
+// Inv_UseItem_Powerup, once it set the map player's power-up: an item used on the map powers up both
+// players. Judgem's Cloud (Map_Power_Disp 7) is no suit; a P-Wing gives the partner its Raccoon suit.
+inline int coop_map_item(const uint8_t *ram) {
+    if (coop.enabled && ram[0x3f3] != 7) coop.partner[Suit] = ram[0x746 + (ram[0x726] & 1)]; // World_Map_Power of Player_Current
+    return 0;
 }
 
 // Player 1 or 2: the partner, and whoever is in RAM during an object's turn.
@@ -456,9 +509,33 @@ inline void coop_object_end(const uint8_t *ram) {
     if (died) coop_partner_fell();
 }
 
+// Two players and the objects a wide view keeps active overrun the NES's frame in busy co-op rooms,
+// and the game slows down as the console would. Blank scanlines before the NMI give the CPU that time;
+// the picture and sound keep their timing. 100 lines (38% more CPU time) removed the slowdown measured
+// in 1-1 with both players running; 40 left some. Any extra line costs the host about 2 ms a frame, so
+// solo play, which barely slows down, keeps the console's timing.
+constexpr unsigned CoopExtraScanlines = 100;
+
+// The world map belongs to player 1. When player 2 left the last level as the lead, the ROM kept player 2's
+// suit as the map player's (World_Map_Power of Player_Current, shown by Map_Power_Disp) and player 1's in
+// the partner. Once the map waits for input (Map_Operation $0D) they trade back, so player 1 leads the next
+// level in their own suit. A map item on show (Judgem's Cloud, P-Wing) waits until it is over.
+inline void coop_lead_back_to_player1(const uint8_t *ram) {
+    if (!coop.enabled || !coop.partner_is_p1 || ram[0x101] == 0x20 || ram[0x70a] || ram[0x729] != 0x0d) return;
+    const uint16_t map_power = 0x746 + (ram[0x726] & 1);
+    const uint8_t map_suit = ram[map_power], partner_suit = coop.partner[Suit];
+    if (map_suit > 6 || ram[0x3f3] != map_suit) return;
+    cyc_mod_poke(map_power, partner_suit);
+    cyc_mod_poke(0x3f3, partner_suit);
+    coop.partner[Suit] = map_suit;
+    coop.partner_is_p1 = 0;
+}
+
 // Player_Update only runs in levels: outside them, the next level or area starts the partner afresh.
 inline void coop_frame_end(const uint8_t *ram) {
     if (!coop_in_level(ram)) coop.present = 0;
+    coop_lead_back_to_player1(ram);
+    cyc_set_extra_scanlines(coop_partner_active() && coop_in_level(ram) ? CoopExtraScanlines : 0);
 }
 
 inline int coop_save(uint8_t *buffer, int capacity) {

@@ -35,3 +35,6 @@ diagnostics/
 saves/
 /resource_packs/
 *.webp
+/assets/
+/assets.tmp/
+/docs/VALIDATION.md

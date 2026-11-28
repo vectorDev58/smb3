@@ -27,10 +27,11 @@ def coop_state(path):
     """The co-op block of a save state; offsets checked by static_assert in src/coop.h."""
     data = path.read_bytes()
     at = data.index(b"smb3.coop\0") + 64
-    partner = at + 21  # CoopRam order: Player_XHi, then Player_X two bytes later; Player_Suit at 15
+    partner = at + 21  # CoopRam order: Player_XHi, then Player_X two bytes later; Player_Suit at 15, Player_Power at 20
     return dict(enabled=data[at], present=data[at + 1], partner_is_p1=data[at + 2], bubble=data[at + 3], buttons=data[at + 4],
                 ghost=struct.unpack_from("<H", data, at + 10)[0], x=data[partner + 2] * 256 + data[partner + 4],
-                suit=data[partner + 15])
+                y=struct.unpack_from("b", data, partner + 3)[0] * 256 + data[partner + 5], suit=data[partner + 15],
+                power=data[partner + 20], tail_attack=data[partner + 27])
 
 
 def projectile_metadata(cart, slot, replacement=None):
@@ -217,12 +218,36 @@ def main():
     takeover = fixture("coop-takeover", "450 1:RIGHT\n", frames=660, extra=("--coop",))
     assert all(not ram[0xf1] and not ram[0x14] for _, ram, _ in takeover), "La muerte del líder terminó el nivel"
     assert not any(ram[0x4f4] & 1 for _, ram, _ in takeover), "Sonó la música de muerte con el compañero vivo"
+    # Player 2 then loses the level as the lead (time up): on the map, player 1 leads again with controller 1.
+    mapped = fixture("coop-map-controls", "450 1:RIGHT\n600 1:NONE\n600 POKE 05EE 00\n600 POKE 05EF 00\n"
+                     "600 POKE 05F0 01\n1100 1:RIGHT\n1140 1:NONE\n", frames=1200,
+                     extra=("--coop", "--save-state", f"640:{out / 'coop-map-level.cycstate'}",
+                            "--save-state", f"1199:{out / 'coop-map-controls.cycstate'}"))
+    on_map = {frame: ram for frame, ram, _ in mapped}
+    assert coop_state(out / "coop-map-level.cycstate")["partner_is_p1"], "El jugador 2 no quedó como líder"
+    assert not coop_state(out / "coop-map-controls.cycstate")["partner_is_p1"], "El jugador 1 no recupera el mando en el mapa"
+    assert on_map[1099][0x70a] == 0 and on_map[1199][0x79] > on_map[1099][0x79], "El mando 1 no mueve al jugador en el mapa"
     print("Cooperativo: pisotón del compañero, mandos separados, relevo al morir el líder e intérprete igual.", flush=True)
 
+    # Both players running through 1-1's enemies overran the NES's frame: about one logic frame in three
+    # was skipped. Level_NoStopCnt ($565) advances once per logic frame; a longer stall is a pause or event.
+    running = "450 HOLD 0553 FF\n" + "".join(f"{f} 1:RIGHT+B\n{f} 2:RIGHT+B\n{f + 34} 1:RIGHT+B+A\n{f + 34} 2:RIGHT+B+A\n"
+                                              for f in range(450, 1250, 50))
+    busy = fixture("coop-slowdown", running, frames=1250, extra=("--coop",))
+    stalls = [frame for (frame, ram, _), (_, before, _) in zip(busy[1:], busy)
+              if 0 < ram[0x70a] < 15 and ram[0x565] == before[0x565]]
+    runs = []
+    for frame in stalls:
+        if runs and frame == runs[-1][-1] + 1: runs[-1].append(frame)
+        else: runs.append([frame])
+    slowdown = sum(len(run) for run in runs if len(run) < 4)
+    assert slowdown <= 10, f"El cooperativo se ralentiza: {slowdown} fotogramas sin lógica"
+    print(f"Cooperativo sin ralentización con líneas extra: {slowdown} fotogramas sin lógica en 800.", flush=True)
+
     # As in Super Mario Bros. Wonder: a ghost the lead touches, a bubble back to the lead, shared dangers.
-    def coop_states(name, text, frames, checkpoints, pokes=""):
+    def coop_states(name, text, frames, checkpoints, pokes="", state=initial):
         saves = [arg for frame in checkpoints for arg in ("--save-state", f"{frame}:{out / f'{name}-{frame}.cycstate'}")]
-        fixture(name, text + pokes, frames=frames, extra=("--coop", *saves))
+        fixture(name, text + pokes, frames=frames, state=state, extra=("--coop", *saves))
         return {frame: coop_state(out / f"{name}-{frame}.cycstate") for frame in checkpoints}
     revive = coop_states("coop-ghost", "450 1:RIGHT\n450 2:NONE\n580 2:RIGHT\n604 2:RIGHT+A\n630 2:RIGHT\n680 2:NONE\n",
                          760, (600, 740))
@@ -272,6 +297,43 @@ def main():
     print("Cooperativo: el compañero golpea bloques, un power-up para cada uno, flor u hoja si alguno es grande, "
           "y la cámara viaja al nuevo líder.", flush=True)
 
+    # Player 1 runs off from the Raccoon partner of coop-leaf: the screen's edge does not crush it, so the bubble brings
+    # it back in its suit. Player 1 then flies up: the partner left below the screen floats back too, without dying.
+    dragged = coop_states("coop-dragged", "900 POKE 0075 01\n900 POKE 0090 A0\n900 POKE 0087 01\n900 POKE 00A2 40\n"
+                          "900 POKE 0012 01\n900 POKE 00FD 28\n900 HOLD 0553 FF\n905 1:RIGHT+B\n1100 1:NONE\n", 1100,
+                          (1000, 1099), state=out / "coop-leaf.cycstate")
+    assert dragged[1000]["bubble"] and dragged[1099]["present"] and not dragged[1099]["bubble"], "El rezagado no volvió en burbuja"
+    assert dragged[1000]["suit"] == dragged[1099]["suit"] == 3, "El compañero arrastrado perdió su traje"
+    flight = "450 POKE 00ED 03\n450 HOLD 056E FF\n450 HOLD 0553 FF\n450 2:NONE\n" + "".join(
+        f"{frame} 1:A\n{frame + 4} 1:NONE\n" for frame in range(452, 560, 8))
+    left_below = coop_states("coop-below", flight, 560, range(500, 560, 4))
+    assert any(state["bubble"] for state in left_below.values()) and not any(state["ghost"] for state in left_below.values()), \
+        "El compañero bajo la pantalla murió en vez de ir en burbuja"
+    # A log moves under player 1, and the partner's bubble pops on it: the log carries both, as PlayerPlatform_Collide
+    # now runs for each player. Before, it took turns with the nearer one and both fell.
+    log = ("450 POKE 0661-0668 00\n450 HOLD 7B10-7B3F 80\n450 POKE 0671 37\n450 POKE 0659 FF\n450 POKE 0076 01\n"
+           "450 POKE 0091 80\n450 POKE 0088 01\n450 POKE 00A3 30\n450 POKE 0661 01\n451 POKE 0075 01\n451 POKE 0090 88\n"
+           "451 POKE 0087 01\n451 POKE 00A2 11\n451 POKE 00CF 00\n451 POKE 0012 01\n451 POKE 00FD 10\n")
+    riders = coop_states("coop-log", log, 700, (520, 600, 699))
+    frames = list(captures(out / "coop-log.bin"))
+    assert all(ram[0x87] * 256 + ram[0xa2] == 0x110 for frame, ram, _ in frames if frame > 455), "El tronco dejó caer al jugador 1"
+    assert all(state["present"] and not state["bubble"] and state["y"] == 0x110 for state in riders.values()), \
+        "El tronco no lleva al compañero"
+    # The ROM counts down Player_TailAttack and Player_PMeterCnt for the player in RAM: the partner's own count down
+    # too, so a Raccoon partner's tail attack ends and its power meter fills as it runs.
+    counted = coop_states("coop-counters", "900 2:LEFT+B\n902 2:LEFT\n910 2:LEFT+B\n980 2:NONE\n", 980, (903, 975),
+                          state=out / "coop-leaf.cycstate")
+    assert counted[903]["tail_attack"] and not counted[975]["tail_attack"], "El coletazo del compañero no termina"
+    assert counted[975]["power"] > 1, "El medidor P del compañero no se llena"
+    # A Leaf used from the map's inventory powers up both players.
+    item = out / "coop-map-item.txt"
+    item.write_text("12 START\n13 NONE\n68 START\n69 NONE\n340 POKE 7D80 03\n360 B\n361 NONE\n420 A\n421 NONE\n",
+                    encoding="ascii")
+    run("coop-map-item", "--coop", "--frames", 520, "--input", item, "--save-state", f"519:{out / 'coop-map-item.cycstate'}")
+    assert coop_state(out / "coop-map-item.cycstate")["suit"] == 3, "La hoja del inventario no llegó al jugador 2"
+    print("Cooperativo: el compañero arrastrado por la pantalla vuelve en burbuja con su traje, un tronco lleva a los dos "
+          "y un objeto del mapa es para ambos.", flush=True)
+
     for number, map_y, tileset in ((3, 0x20, 1), (4, 0x40, 4)):
         controls = out / f"level-{number}.txt"
         controls.write_text(f"12 START\n13 NONE\n68 START\n69 NONE\n328 POKE 0079 A0\n"
@@ -298,6 +360,8 @@ def main():
                   cannons=2, player_projectiles_cross_native_edge=True, chest_flags_preserved=True,
                   shell_collision_and_bricks=True, coop_partner_and_takeover=True,
                   coop_ghost_bubble_and_projectiles=True, coop_block_power_up_each=True, coop_big_power_up_for_small=True, coop_camera_pan=True,
+                  coop_dragged_partner_keeps_suit=True, coop_log_carries_both=True, coop_map_item_for_both=True,
+                  coop_partner_counters=True,
                   visible_actor_retained=True, fallen_actor_waits_for_reentry=True,
                   levels_1_3_and_1_4_execution_match=True, autoscroll_boundary_expanded=True,
                   complete_campaign_playthrough=False,

@@ -179,7 +179,8 @@ int frontend_event(const SDL_Event *event) {
         if (pad) consumed_controller_buttons |= 1u << event->cbutton.button;
         return 1;
     }
-    if (start && frontend.screen == Screen::Playing && frontend.start_tick < 0 && !in_title(cyc_cpu_ram())) {
+    if (start && frontend.screen == Screen::Playing && frontend.start_tick < 0 && !in_title(cyc_cpu_ram()) &&
+        !game_over_menu(cyc_cpu_ram())) {
         if (pad) consumed_controller_buttons |= 1u << SDL_CONTROLLER_BUTTON_START;
         frontend_pause();
         return 1;

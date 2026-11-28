@@ -1,5 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
-project(SMB3PC VERSION 0.2.0 LANGUAGES C CXX)
+project(SMB3PC VERSION 0.3.0 LANGUAGES C CXX)
+# The Windows package runs without the Visual C++ Redistributable.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 option(SMB3_NATIVE_RECOMP "Recompile a local ROM at build time for development" OFF)
 set(SMB3_ROM_SHA256 "6ea0777ca520ba7ad7b0ea0f6452140d59aa0b1dffe5045cb1e8020dde10c267")
@@ -8,14 +10,23 @@ set(SMB3_PAYLOAD_SHA256 "d77d17d34af24871d7ce1160ccd3330555835c8e940b7100e095ac3
 set(NESRECOMP_ROOT "${CMAKE_SOURCE_DIR}/.deps/nesrecomp")
 set(NESRECOMP_RECOMP_UI "${CMAKE_SOURCE_DIR}/.deps/recomp-ui" CACHE STRING "Launcher")
 set(NESRECOMP_GAME_VERSION "${PROJECT_VERSION}" CACHE STRING "Game version")
-if(NOT EXISTS "${NESRECOMP_ROOT}/runner/cyc/project.cmake" OR NOT EXISTS "${CMAKE_SOURCE_DIR}/.deps/libwebp/CMakeLists.txt")
+if(NOT EXISTS "${NESRECOMP_ROOT}/runner/cyc/project.cmake" OR NOT EXISTS "${CMAKE_SOURCE_DIR}/.deps/libwebp/CMakeLists.txt"
+    OR NOT EXISTS "${CMAKE_SOURCE_DIR}/.deps/SDL2/CMakeLists.txt")
     message(FATAL_ERROR "Descarga las dependencias: python3 tools/smb3.py build")
 endif()
 if(NOT NESRECOMP_HEADLESS)
-    if(WIN32)
-        list(APPEND CMAKE_PREFIX_PATH "${NESRECOMP_ROOT}/runner/external/SDL2/cmake")
-    endif()
-    find_package(SDL2 CONFIG REQUIRED)
+    # SDL is compiled into the executable, so players need no SDL2.dll or libSDL2. On Linux it still
+    # loads X11, Wayland, PipeWire, PulseAudio and ALSA from the system when it starts.
+    foreach(sdl_option SDL_SHARED SDL_TEST)
+        set(${sdl_option} OFF CACHE BOOL "" FORCE)
+    endforeach()
+    foreach(sdl_option SDL_STATIC SDL_STATIC_PIC SDL_LIBC SDL2_DISABLE_SDL2MAIN SDL2_DISABLE_INSTALL SDL2_DISABLE_UNINSTALL)
+        set(${sdl_option} ON CACHE BOOL "" FORCE)
+    endforeach()
+    add_subdirectory("${CMAKE_SOURCE_DIR}/.deps/SDL2" SDL2 EXCLUDE_FROM_ALL)
+    # NESRecomp looks SDL2 up with find_package: this config answers with the SDL2::SDL2 built above.
+    file(WRITE "${CMAKE_BINARY_DIR}/sdl2-config/SDL2Config.cmake" "# SDL2::SDL2 is built from .deps/SDL2.\n")
+    set(SDL2_DIR "${CMAKE_BINARY_DIR}/sdl2-config" CACHE PATH "SDL2 built by this project" FORCE)
 endif()
 include("${NESRECOMP_ROOT}/runner/cyc/project.cmake")
 if(SMB3_NATIVE_RECOMP)
@@ -56,13 +67,18 @@ set_property(SOURCE "${NESRECOMP_ROOT}/runner/cyc/cyc_host.c" APPEND PROPERTY
 target_sources(smb3 PRIVATE src/rom_validation.c)
 target_compile_definitions(smb3 PRIVATE "SMB3_ROM_SHA256=\"${SMB3_ROM_SHA256}\"")
 set(sha256_dir "${CMAKE_SOURCE_DIR}/.deps/recomp-ui/src/common")
-target_include_directories(smb3 PRIVATE "${sha256_dir}")
+target_include_directories(smb3 PRIVATE "${sha256_dir}" "${CMAKE_SOURCE_DIR}/.deps/recomp-ui/src")
 if(NESRECOMP_HEADLESS OR NOT NESRECOMP_CYC_RECOMP_UI_ROOT)
     target_sources(smb3 PRIVATE "${sha256_dir}/sha256.c")
 endif()
 target_compile_features(smb3 PRIVATE cxx_std_17)
 if(MSVC)
     target_compile_options(smb3 PRIVATE /utf-8)
+endif()
+if(WIN32)
+    # A named, versioned executable: antivirus heuristics distrust PE files without file properties.
+    configure_file(src/smb3.rc.in smb3.rc @ONLY)
+    target_sources(smb3 PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/smb3.rc")
 endif()
 
 # The expanded character sheet is published as WebP; only the decoder is built.
@@ -146,7 +162,6 @@ if(NOT SMB3_NATIVE_RECOMP AND NOT NESRECOMP_HEADLESS AND NESRECOMP_CYC_RECOMP_UI
         FILES_MATCHING PATTERN "*.txt" PATTERN "*.md")
 
     if(WIN32)
-        install(FILES "$<TARGET_FILE:SDL2::SDL2>" DESTINATION . COMPONENT SMB3Runtime)
         set(CPACK_GENERATOR "ZIP")
         set(smb3_release_platform windows-x86_64)
     else()

@@ -239,6 +239,22 @@ def main():
         unavailable = subprocess.run([str(isolated_binary), str(rom), "--frames", "1", "--no-save",
                                       "--character", "toadette"], capture_output=True, timeout=30)
         assert unavailable.returncode == 2 and b"resource packs" in unavailable.stderr
+        # The shareable ZIP (tools/smb3.py assets) installed beside a bare executable gives the same picture.
+        shared = ROOT / "dist/smb3-pc-assets.zip"
+        if optional_characters and shared.is_file():
+            # A source build keeps recomp-ui's fonts in assets/; installing the ZIP must leave them.
+            font = Path(temporary) / "assets/fonts/LatoLatin-Regular.ttf"
+            font.parent.mkdir(parents=True)
+            font.write_bytes(b"font")
+            installed = subprocess.run([str(isolated_binary), str(rom), "--install-assets", str(shared)],
+                                       capture_output=True, timeout=60)
+            assert installed.returncode == 0 and (Path(temporary) / "assets/CREDITOS.md").is_file(), "No se instaló el ZIP"
+            assert font.read_bytes() == b"font", "Instalar el ZIP borró las fuentes de assets/"
+            assert not (Path(temporary) / "assets/Sprites/Controls/Hints.png").exists(), "El ZIP lleva los iconos de Vryell"
+            run("zip-toadette", ["--frames", 450, "--input", route, "--character", "toadette", "--graphics", "remastered",
+                                 "--aspect", "16:9", "--present-out", out / "zip-toadette.png"], isolated_binary)
+            assert (out / "zip-toadette.png").read_bytes() == (out / "toadette.png").read_bytes(), "El ZIP no da el mismo arte"
+            print("ZIP de arte: se instala junto al ejecutable y da la misma imagen.", flush=True)
     result = {"result": "passed", "characters": len(characters), "map_characters": len(characters),
               "map_inventory_toggle": True, "power_state_screens": 7 * len(characters),
               "leaf_poof_characters": len(characters),

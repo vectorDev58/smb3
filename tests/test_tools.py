@@ -85,6 +85,21 @@ class RomImportTests(unittest.TestCase):
             self.assertEqual(smb3.play(), 0)
             build.assert_not_called()
 
+    def test_native_build_checks_the_rom_and_turns_on_the_recompiler(self):
+        with patch.object(smb3, "ROOT", self.root), patch.object(smb3, "prepare_dependencies"), \
+                patch.object(smb3, "run") as run, patch.object(smb3, "ensure_config"), \
+                patch.object(smb3, "install_assets"):
+            with self.assertRaises(OSError):
+                smb3.build(native=True)
+            run.assert_not_called()
+            rom = self.root / "private/baserom.nes"
+            rom.parent.mkdir()
+            rom.write_bytes(self.data)
+            smb3.build(native=True)
+            self.assertIn("-DSMB3_NATIVE_RECOMP=ON", run.call_args_list[0].args[0])
+            smb3.build()
+            self.assertIn("-DSMB3_NATIVE_RECOMP=OFF", run.call_args_list[2].args[0])
+
     def test_source_picker_uses_the_saved_menu_language(self):
         config = self.root / "config.ini"
         self.assertFalse(startup.spanish_ui(config))
@@ -115,7 +130,7 @@ class SourcePackageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, patch.object(smb3, "ROOT", Path(directory)):
             root = Path(directory)
             for name in ("README.md", "private/baserom.nes", "build/smb3", ".deps/engine.c",
-                         "tools/tool.py", "tools/__pycache__/tool.pyc"):
+                         "tools/tool.py", "tools/__pycache__/tool.pyc", "docs/VALIDATION.md"):
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.touch()
@@ -140,6 +155,68 @@ class SourcePackageTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Archivo privado o recurso gráfico"):
                     list(smb3.source_files())
                 path.unlink()
+
+
+@unittest.skipIf(sys.platform == "win32", "the stand-in executable is a shell script")
+class PreparedAssetsTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.binary = self.root / "build/smb3"
+        for name, text in (("A/Sprites/Skies/Day.png", "a"), ("B/Sprites/Skies/Day.png", "b"),
+                           ("B/Sprites/Blocks/Brick.png", "b"), ("A/pack_info.json", "{}")):
+            path = self.binary.parent / "resource_packs" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        for name in ("assets/fonts/ui.ttf", "assets/Sprites/stale.png"):
+            path = self.binary.parent / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+        for target, value in (("ROOT", self.root), ("executable", lambda: self.binary), ("read_rom", Mock())):
+            patcher = patch.object(smb3, target, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def fake_game(self, script):
+        self.binary.write_text("#!/bin/sh\n" + script)
+        self.binary.chmod(0o755)
+
+    def test_converted_art_and_first_pack_are_kept_and_installed(self):
+        self.fake_game('mkdir -p "$6/Players/Toad" "$6/Controls" && echo art > "$6/Players/Toad/Campaign.png" && '
+                       'echo icons > "$6/Controls/Hints.png" && echo Players/Toad/Campaign.png\n')
+        vryell = self.binary.parent / "resource_packs/Controllers and Keyboard/LICENSE.txt"
+        vryell.parent.mkdir(parents=True)
+        vryell.write_text("no redistribution")
+        smb3.prepare_assets()
+        assets = self.root / "assets"
+        self.assertEqual((assets / "Sprites/Skies/Day.png").read_text(), "a")
+        self.assertTrue((assets / "Sprites/Blocks/Brick.png").exists())
+        self.assertEqual((assets / "Sprites/Players/Toad/Campaign.png").read_text(), "art\n")
+        self.assertTrue((assets / "credits/A/pack_info.json").exists())
+        self.assertIn("CC BY-NC-ND", (assets / "CREDITOS.md").read_text(encoding="utf-8"))
+        installed = self.binary.parent / "assets"
+        self.assertTrue((installed / "Sprites/Players/Toad/Campaign.png").exists())
+        self.assertTrue((installed / "fonts/ui.ttf").exists())
+        self.assertFalse((installed / "Sprites/stale.png").exists())
+        with zipfile.ZipFile(self.root / "dist/smb3-pc-assets.zip") as archive:
+            names = set(archive.namelist())
+        self.assertIn("Sprites/Players/Toad/Campaign.png", names)
+        self.assertIn("CREDITOS.md", names)
+        self.assertIn("credits/A/pack_info.json", names)
+        self.assertTrue((assets / "Sprites/Controls/Hints.png").exists())  # Kept in the player's own copy only.
+        self.assertNotIn("Sprites/Controls/Hints.png", names)
+        self.assertFalse(any(name.startswith("credits/Controllers and Keyboard/") for name in names))
+
+    def test_failed_conversion_keeps_the_previous_folder(self):
+        previous = self.root / "assets/Sprites/kept.png"
+        previous.parent.mkdir(parents=True)
+        previous.touch()
+        self.fake_game("echo broken >&2; exit 1\n")
+        with self.assertRaisesRegex(ValueError, "broken"):
+            smb3.prepare_assets()
+        self.assertTrue(previous.exists())
+        self.assertFalse((self.root / "assets.tmp").exists())
 
 
 class MemoryLogTests(unittest.TestCase):

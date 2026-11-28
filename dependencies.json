@@ -10,5 +10,9 @@
   "libwebp": {
     "url": "https://github.com/webmproject/libwebp.git",
     "revision": "4fa21912338357f89e4fd51cf2368325b59e9bd9"
+  },
+  "SDL2": {
+    "url": "https://github.com/libsdl-org/SDL.git",
+    "revision": "5d249570393f7a37e037abf22cd6012a4cc56a71"
   }
 }

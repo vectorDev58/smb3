@@ -31,6 +31,10 @@
 #define STBI_ONLY_PNG
 #define STBI_MAX_DIMENSIONS 8192
 #include "stb_image.h"
+#define STB_IMAGE_WRITE_STATIC
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#define STBI_WRITE_NO_STDIO
+#include "third_party/stb_image_write.h" // recomp-ui's full copy; NESRecomp's writes RGB only.
 
 #ifdef CYC_WITH_SDL
 #include <SDL.h>
@@ -83,6 +87,8 @@ bool art_loaded = false;
 std::filesystem::path game_directory; // Beside the executable: resource_packs/, saves/.
 std::vector<std::filesystem::path> pack_sprites; // resource_packs/*/Sprites, as in SMB1 Remastered packs.
 std::unordered_map<std::string, Image> images;
+bool exporting_assets = false; // --export-assets rebuilds assets/ from the downloads, so it skips the old copy.
+std::vector<std::string> converted_art; // Names built from the downloads, in the order they were made.
 std::unordered_map<uint32_t, unsigned> frame_colors;
 std::vector<uint8_t> rom;
 std::array<uint32_t, NativeWidth * Height> background;
@@ -218,11 +224,15 @@ int coop_die_hook(uint16_t) { return smb3::coop_die(cyc_cpu_ram()); }
 int coop_throw_hook(uint16_t) { return smb3::coop_throw(cyc_cpu_ram()); }
 int coop_special_done_hook(uint16_t) { smb3::coop_object_end(cyc_cpu_ram()); return 0; }
 int coop_skip_mushroom_hook(uint16_t site) { return smb3::coop_skip_mushroom(cyc_cpu_ram(), site); }
+int coop_platform_hook(uint16_t) { return smb3::coop_platform(cyc_cpu_ram()); }
+int coop_map_item_hook(uint16_t) { return smb3::coop_map_item(cyc_cpu_ram()); }
 int actor_keep_visible(uint16_t) { return smb3::keep_visible_actor(cyc_cpu_ram(), true); }
 int remember_collision_box(uint16_t) { return smb3::remember_collision_box(cyc_cpu_ram(), true); }
 int intersect_world_boxes(uint16_t) { return smb3::intersect_world_boxes(cyc_cpu_ram(), true); }
 int shell_block_boundary(uint16_t) { return smb3::shell_block_boundary(cyc_cpu_ram(), true); }
-int player_crush_boundary(uint16_t) { return smb3::player_crush_boundary(cyc_cpu_ram(), true); }
+int player_crush_boundary(uint16_t) {
+    return smb3::coop_spare_partner() ? 0 : smb3::player_crush_boundary(cyc_cpu_ram(), true);
+}
 int player_window_boundary(uint16_t) { return smb3::player_window_boundary(cyc_cpu_ram(), true); }
 int autoscroll_player(uint16_t) { return smb3::autoscroll_player(cyc_cpu_ram(), true); }
 
@@ -254,6 +264,8 @@ const int ActorHooksRegistered[] = {
     nes_mod_register_function_entry_plugin("smb3.coop-block-leaf", smb3::CoopBlockLeaf, coop_skip_mushroom_hook),
     nes_mod_register_function_entry_plugin("smb3.coop-take-flower", smb3::CoopTakeFlower, coop_skip_mushroom_hook),
     nes_mod_register_function_entry_plugin("smb3.coop-take-leaf", smb3::CoopTakeLeaf, coop_skip_mushroom_hook),
+    nes_mod_register_function_entry_plugin("smb3.coop-platform", smb3::CoopPlatformCollide, coop_platform_hook),
+    nes_mod_register_function_entry_plugin("smb3.coop-map-item", 0xA60B, coop_map_item_hook),
     nes_mod_register_savestate_hook("smb3.coop", smb3::coop_save, smb3::coop_load),
 #ifdef CYC_WITH_RECOMP_UI
     nes_mod_register_function_entry_plugin("smb3.practice-world", 0x84A0, practice_start_world),
@@ -292,12 +304,32 @@ Image rgba_image(const unsigned char *rgba, int width, int height) {
 }
 
 // Reading via filesystem preserves non-ASCII paths on Windows.
-FILE *open_file(const std::filesystem::path &path) {
+FILE *open_file(const std::filesystem::path &path, bool write = false) {
 #ifdef _WIN32
-    return _wfopen(path.c_str(), L"rb");
+    return _wfopen(path.c_str(), write ? L"wb" : L"rb");
 #else
-    return std::fopen(path.c_str(), "rb");
+    return std::fopen(path.c_str(), write ? "wb" : "rb");
 #endif
+}
+
+bool write_png(const std::filesystem::path &path, const Image &picture) {
+    std::vector<unsigned char> rgba(picture.pixels.size() * 4);
+    for (size_t i = 0; i < picture.pixels.size(); ++i) {
+        const uint32_t pixel = picture.pixels[i];
+        rgba[i * 4] = pixel >> 16 & 255;
+        rgba[i * 4 + 1] = pixel >> 8 & 255;
+        rgba[i * 4 + 2] = pixel & 255;
+        rgba[i * 4 + 3] = pixel >> 24;
+    }
+    FILE *file = open_file(path, true);
+    if (!file) return false;
+    const auto put = [](void *context, void *data, int size) {
+        std::fwrite(data, 1, size, static_cast<FILE *>(context));
+    };
+    const bool encoded = stbi_write_png_to_func(put, file, picture.width, picture.height, 4, rgba.data(),
+                                                picture.width * 4);
+    const bool written = !std::ferror(file);
+    return (std::fclose(file) == 0) && encoded && written;
 }
 
 bool png_size(const std::filesystem::path &path, int &width, int &height) {
@@ -392,7 +424,10 @@ bool any_missing(std::initializer_list<const char *> names) {
 
 void add_missing(smb3::NamedImages art) {
     for (auto &[name, picture] : art)
-        if (image(name).empty()) images[name] = std::move(picture);
+        if (image(name).empty()) {
+            converted_art.push_back(name);
+            images[name] = std::move(picture);
+        }
 }
 
 // Packs follow SMB1 Remastered: each folder in resource_packs/ keeps its art under Sprites/.
@@ -402,6 +437,7 @@ void load_resource_packs(const std::filesystem::path &root) {
     std::error_code error;
     std::filesystem::create_directories(root, error); // Shows players where packs go.
     std::vector<std::filesystem::path> files;
+    const size_t first_pack = pack_sprites.size();
     for (std::filesystem::recursive_directory_iterator entry(
              root, std::filesystem::directory_options::skip_permission_denied, error), end;
          !error && entry != end; entry.increment(error)) {
@@ -411,7 +447,7 @@ void load_resource_packs(const std::filesystem::path &root) {
             entry.disable_recursion_pending();
         }
     }
-    std::sort(pack_sprites.begin(), pack_sprites.end());
+    std::sort(pack_sprites.begin() + first_pack, pack_sprites.end());
     std::sort(files.begin(), files.end());
     constexpr int64_t SheetPixels = 1 << 24;
     for (const auto &file : files) {
@@ -436,16 +472,26 @@ void load_resource_packs(const std::filesystem::path &root) {
     }
 }
 
-void load_local_art() {
-    if (art_loaded) return;
-    art_loaded = true;
-    images.clear(); // Drop lookups made before the packs were found.
+// Saves, resource packs and the prepared art live beside the executable.
+std::filesystem::path executable_directory() {
     std::filesystem::path base = std::filesystem::current_path();
 #ifdef CYC_WITH_SDL
     char *executable_path = SDL_GetBasePath();
     if (executable_path) { base = std::filesystem::u8path(executable_path); SDL_free(executable_path); }
 #endif
+    return base;
+}
+
+void load_local_art() {
+    if (art_loaded) return;
+    art_loaded = true;
+    images.clear(); // Drop lookups made before the packs were found.
+    const std::filesystem::path base = executable_directory();
     game_directory = base;
+    // The prepared copy comes first; the conversions below then find their output and skip the downloads.
+    const auto prepared = base / "assets" / "Sprites";
+    std::error_code error;
+    if (!exporting_assets && std::filesystem::is_directory(prepared, error)) pack_sprites.push_back(prepared);
     load_resource_packs(base / "resource_packs");
     character_count = 4;
     // Form 3 reads Campaign.png, which Toad and Toadette need for every suit beyond Fire.
@@ -494,7 +540,100 @@ void save_settings(void *, FILE *file) {
                  smb3_text("en", "es"));
 }
 
+// --export-assets DIR: writes the art converted from resource_packs/ for tools/smb3.py assets, then exits.
+bool export_assets(const char *directory) {
+    exporting_assets = true;
+    load_local_art();
+    for (const auto &name : converted_art) {
+        const auto path = std::filesystem::u8path(directory) / name;
+        std::error_code error;
+        std::filesystem::create_directories(path.parent_path(), error);
+        if (error || !write_png(path, images[name])) {
+            std::fprintf(stderr, "No se pudo escribir %s\n", path.string().c_str());
+            return false;
+        }
+        std::printf("%s\n", name.c_str());
+    }
+    return true;
+}
+
+unsigned little16(const uint8_t *bytes) { return bytes[0] | bytes[1] << 8; }
+uint32_t little32(const uint8_t *bytes) { return little16(bytes) | uint32_t(little16(bytes + 2)) << 16; }
+
+uint32_t crc32(const std::vector<uint8_t> &bytes) {
+    uint32_t crc = 0xffffffff;
+    for (const uint8_t byte : bytes) {
+        crc ^= byte;
+        for (int bit = 0; bit < 8; ++bit) crc = crc >> 1 ^ (0xedb88320 & (0u - (crc & 1)));
+    }
+    return ~crc;
+}
+
+// smb3-pc-assets.zip from tools/smb3.py assets: Sprites/, credits/ and CREDITOS.md, stored or deflated.
+// Every file is checked (name, size, CRC) into a staging folder, which then becomes `destination`.
+bool install_assets_zip(const std::filesystem::path &zip, const std::filesystem::path &destination) {
+    const auto data = read_file(zip, 64u << 20);
+    const auto staging = destination.parent_path() / "assets.tmp";
+    std::error_code error;
+    std::filesystem::remove_all(staging, error);
+    auto fail = [&] { std::filesystem::remove_all(staging, error); return false; };
+    size_t end = std::string::npos;
+    for (size_t i = data.size() >= 22 ? data.size() - 22 + 1 : 0; i-- > 0 && data.size() - i <= 22 + 65535;)
+        if (little32(&data[i]) == 0x06054b50) { end = i; break; }
+    if (end == std::string::npos) return false;
+    const unsigned count = little16(&data[end + 10]);
+    size_t at = little32(&data[end + 16]);
+    bool credits = false, sprites = false;
+    for (unsigned entry = 0; entry < count; ++entry) {
+        if (at + 46 > data.size() || little32(&data[at]) != 0x02014b50) return fail();
+        const unsigned method = little16(&data[at + 10]), name_length = little16(&data[at + 28]);
+        const uint32_t crc = little32(&data[at + 16]), packed = little32(&data[at + 20]), size = little32(&data[at + 24]);
+        const size_t local = little32(&data[at + 42]);
+        if (at + 46 + name_length > data.size()) return fail();
+        const std::string name(reinterpret_cast<const char *>(&data[at + 46]), name_length);
+        at += 46 + name_length + little16(&data[at + 30]) + little16(&data[at + 32]);
+        if (name.empty() || name.back() == '/') continue; // A folder
+        const bool known = name == "CREDITOS.md" || !name.rfind("Sprites/", 0) || !name.rfind("credits/", 0);
+        if (!known || name.find("..") != std::string::npos || name.find_first_of("\\:") != std::string::npos ||
+            size > (16u << 20) || local + 30 > data.size() || little32(&data[local]) != 0x04034b50) return fail();
+        const size_t start = local + 30 + little16(&data[local + 26]) + little16(&data[local + 28]);
+        if (start + packed > data.size()) return fail();
+        std::vector<uint8_t> file;
+        if (method == 0) file.assign(&data[start], &data[start] + packed);
+        else if (method == 8) {
+            int length = 0;
+            char *inflated = stbi_zlib_decode_noheader_malloc(reinterpret_cast<const char *>(&data[start]),
+                                                              static_cast<int>(packed), &length);
+            if (inflated) file.assign(inflated, inflated + length);
+            STBI_FREE(inflated);
+        }
+        if (file.size() != size || crc32(file) != crc) return fail();
+        const auto path = staging / std::filesystem::u8path(name);
+        std::filesystem::create_directories(path.parent_path(), error);
+        FILE *output = error ? nullptr : open_file(path, true);
+        const bool written = output && std::fwrite(file.data(), 1, file.size(), output) == file.size();
+        if (output && std::fclose(output)) return fail();
+        if (!written) return fail();
+        credits |= name == "CREDITOS.md";
+        sprites |= !name.rfind("Sprites/", 0);
+    }
+    if (!credits || !sprites) return fail();
+    // Only the ZIP's own entries are replaced: a source build keeps recomp-ui's fonts/ and img/ in assets/.
+    std::filesystem::create_directories(destination, error);
+    for (const char *entry : {"Sprites", "credits", "CREDITOS.md"}) {
+        std::filesystem::remove_all(destination / entry, error);
+        if (!error && std::filesystem::exists(staging / entry, error))
+            std::filesystem::rename(staging / entry, destination / entry, error);
+        if (error) return fail();
+    }
+    std::filesystem::remove_all(staging, error);
+    return true;
+}
+
 bool option(void *, const char *name, const char *value) {
+    if (!std::strcmp(name, "--export-assets")) std::exit(export_assets(value) ? 0 : 1);
+    if (!std::strcmp(name, "--install-assets"))
+        std::exit(install_assets_zip(std::filesystem::u8path(value), executable_directory() / "assets") ? 0 : 1);
     if (!std::strcmp(name, "--skip-selection")) { frontend.loaded(); return true; }
     if (!std::strcmp(name, "--coop")) { smb3::coop.enabled = 1; return true; }
     if (!std::strcmp(name, "--level")) { requested_level = value; return true; }
@@ -674,11 +813,6 @@ void backdrop(uint32_t *out, int width, int camera_left, int camera_y, const smb
                 out[y * width + x] = star;
         }
     }
-    if (style.trees) {
-        const Image &trees = image(std::string("Backgrounds/SecondaryTrees/") + style.trees + ".png");
-        backdrop_layer(out, width, trees, layer_offset(camera_left, width, 6),
-                       vertical / 2 + trees.height - PlayfieldHeight + 12, 46);
-    }
     const Image &hills = style.hills ? image(std::string("Backgrounds/Hills/") + style.hills + ".png") : missing;
     const int hills_offset = layer_offset(camera_left, width, 4);
     if (!hills.empty()) {
@@ -741,6 +875,33 @@ struct TileFrames {
 struct MetatileFrame {
     std::array<uint32_t, 16 * 16> pixels, water;
 };
+
+struct LavaTop { int x, y, column; };
+
+// The lava lights the wall behind it, fading over two tiles.
+void lava_glow(uint32_t *out, int width, const std::vector<LavaTop> &tops, unsigned light) {
+    for (const auto &top : tops)
+        for (int dy = 1; dy <= 32; ++dy) {
+            const int y = top.y + 4 - dy;
+            if (y < 0 || y >= PlayfieldHeight) continue;
+            const uint32_t glow = smb3::dim(static_cast<uint32_t>(33 - dy) * 3 << 24 | 0xff7a2c, light);
+            for (int x = std::max(0, top.x); x < std::min(width, top.x + 16); ++x)
+                out[y * width + x] = smb3::blend(out[y * width + x], glow);
+        }
+}
+
+void lava_embers(uint32_t *out, int width, const std::vector<LavaTop> &tops, int tick, unsigned light) {
+    for (const auto &top : tops)
+        for (int slot = 0; slot < 2; ++slot) {
+            smb3::Ember ember;
+            if (!smb3::lava_ember(top.column, slot, tick, ember)) continue;
+            const uint32_t color = smb3::dim(ember.color, light);
+            for (int y = top.y + 4 + ember.dy; y < top.y + 4 + ember.dy + ember.size; ++y)
+                for (int x = top.x + ember.dx; x < top.x + ember.dx + ember.size; ++x)
+                    if (x >= 0 && x < width && y >= 0 && y < PlayfieldHeight)
+                        out[y * width + x] = smb3::blend(out[y * width + x], color);
+        }
+}
 
 // The 8 x 8 pattern the room data places at this point, as the level loader writes it to the nametable.
 unsigned terrain_pattern(unsigned tile, int tileset, int wx, int wy) {
@@ -1320,6 +1481,21 @@ void draw_player_name(const uint8_t *ram) {
     }
 }
 
+// How far the ROM's fade has dimmed the first background palette: 255 at full brightness.
+unsigned palette_fade_light() {
+    uint8_t current[4];
+    for (int i = 0; i < 4; ++i) current[i] = sprite_palette(i);
+    return snapshot_valid && frame_cart_size >= 0x1dfe ?
+        smb3::sprite_palette_light(current, frame_cart.data() + 0x1dde) : 255;
+}
+
+// A darker copy of the scenery below and to the right of a floating board or panel.
+void drop_shadow(uint32_t *out, int width, int left, int top, int right, int bottom) {
+    for (int y = std::max(0, top + 4); y < std::min(PlayfieldHeight, bottom + 4); ++y)
+        for (int x = std::max(0, left + 4); x < std::min(width, right + 4); ++x)
+            out[y * width + x] = smb3::blend(out[y * width + x], 0x5a141c24);
+}
+
 void draw_map(uint32_t *out, int width, int origin, const uint32_t *native, const uint8_t *ram) {
     draw_player_name(ram);
     const unsigned map_power = ram[0x3f3];
@@ -1331,14 +1507,22 @@ void draw_map(uint32_t *out, int width, int origin, const uint32_t *native, cons
     int maximum = 0;
     for (const auto &entry : counts) if (entry.second > maximum) { maximum = entry.second; ground = entry.first; }
     const uint32_t ground_color = recolor(ground);
+    // The remastered board floats over its world's scenery and follows the ROM's palette fades.
+    const unsigned light = palette_fade_light();
+    if (enhanced) {
+        const int world = std::min<int>(ram[0x727], 7);
+        const int tick = static_cast<int>((cyc_cycle_count() / 29781) & 0x3fffffff);
+        backdrop(out, width, camera_x(ram) - origin, 239, smb3::level_backdrop(world, 0, 0, 0, 0x21, 0), tick);
+        drop_shadow(out, width, origin + 9, 25, origin + 245, 188);
+    }
     std::vector<uint8_t> decoration(width * PlayfieldHeight, 0);
     for (int y = 0; y < PlayfieldHeight; ++y)
         for (int x = 0; x < width; ++x) {
             const int source_x = x - origin;
-            uint32_t pixel = 0xffffedca;
-            if (source_x >= 13 && source_x < 249 && y >= 29 && y < 192) pixel = 0xffd4b89a;
-            if (source_x >= 10 && source_x < 246 && y >= 26 && y < 190) pixel = 0xffe4b18a;
-            if (source_x >= 12 && source_x < 244 && y >= 28 && y < 188) pixel = 0xff292823;
+            const bool shadow = source_x >= 13 && source_x < 249 && y >= 29 && y < 192;
+            uint32_t pixel = !enhanced ? (shadow ? 0xffd4b89a : 0xffffedca) : smb3::dim(out[y * width + x], light);
+            if (source_x >= 10 && source_x < 246 && y >= 26 && y < 190) pixel = smb3::dim(0xffe4b18a, light);
+            if (source_x >= 12 && source_x < 244 && y >= 28 && y < 188) pixel = smb3::dim(0xff292823, light);
             if (source_x >= 14 && source_x < 242 && y >= 30 && y < 186) pixel = ground_color;
             if (source_x >= 16 && source_x < 240 && y >= 32 && y < 184) {
                 const uint32_t source = background[y * 256 + source_x];
@@ -1509,6 +1693,13 @@ bool in_title(const uint8_t *ram) {
     return ram[0x101] == 0x20 && ram[0x719] == 0x78;
 }
 
+// The CONTINUE / END box after a game over (GameOver_DoMenu, PRG010) takes only START, which the
+// remaster otherwise keeps for its pause menu: GameOver_State ($0728) is 1 and the cursor is drawn
+// at Sprite_RAM+$94 with tile $6F, X $68 and Y $60 or $68.
+bool game_over_menu(const uint8_t *ram) {
+    return ram[0x728] == 1 && ram[0x295] == 0x6f && ram[0x297] == 0x68 && (ram[0x294] == 0x60 || ram[0x294] == 0x68);
+}
+
 void draw_title(uint32_t *out, int width, int origin, const uint32_t *native, const uint8_t *ram) {
     const uint32_t stage = cyc_render_color_value(sprite_palette(0));
     const uint32_t backdrop = smb3::color(sprite_palette(0));
@@ -1642,9 +1833,26 @@ int compose_game(uint32_t *out, int width, int height, int native_x0, const uint
     const int layout = cart && cart_size > 0x1ebd ? cart[0x1ebd] : 0;
     // Pal_Data keeps the room's original backdrop color through fades and palette effects.
     const unsigned background_color = cart && cart_size > 0x1dde ? cart[0x1dde] : sprite_palette(0);
-    const smb3::Backdrop style = smb3::level_backdrop(world, tileset, layout, ram[0x462], background_color, ram[0x73a]);
+    // The bonus games (intro, Spade sliders, N-Spade cards) frame a panel on black, like the map's
+    // board. The remaster floats the panel over its world's scenery instead.
+    const bool bonus_panel = tileset >= 15 && tileset <= 17;
+    const smb3::Backdrop style = bonus_panel ? smb3::level_backdrop(world, 0, 0, 0, 0x21, 0) :
+        smb3::level_backdrop(world, tileset, layout, ram[0x462], background_color, ram[0x73a]);
     const int tick = static_cast<int>((cyc_cycle_count() / 29781) & 0x3fffffff);
-    const unsigned light = level ? scenery_light(ram) : 255;
+    const unsigned light = level ? scenery_light(ram) : bonus_panel ? palette_fade_light() : 255;
+    const uint8_t *native_opaque = cyc_frame_bg_opaque();
+    // The panel spans every pixel of the picture that is not black. The Spade game surrounds it with
+    // black tiles and hides the sliding rows' wraparound under black sprites.
+    const uint32_t panel_black = cyc_render_color_value(0x0f);
+    int panel_left = NativeWidth, panel_top = PlayfieldHeight, panel_right = 0, panel_bottom = 0;
+    for (int y = 0; bonus_panel && y < PlayfieldHeight; ++y)
+        for (int x = 0; x < NativeWidth; ++x)
+            if (native[y * NativeWidth + x] != panel_black) {
+                panel_left = std::min(panel_left, x);
+                panel_right = std::max(panel_right, x + 1);
+                panel_top = std::min(panel_top, y);
+                panel_bottom = std::max(panel_bottom, y + 1);
+            }
     if (bonus_scene) std::fill_n(out, width * PlayfieldHeight, GoalBlack);
     else {
         if (enhanced) backdrop(out, width, camera - origin, horizontal ? ram[0x543] : 239, style, tick);
@@ -1654,6 +1862,8 @@ int compose_game(uint32_t *out, int width, int height, int native_x0, const uint
         }
         if (light < 255)
             for (int i = 0; i < width * PlayfieldHeight; ++i) out[i] = smb3::dim(out[i], light);
+        if (enhanced && panel_left < panel_right)
+            drop_shadow(out, width, origin + panel_left, panel_top, origin + panel_right, panel_bottom);
     }
     const int rows = level ? PlayfieldHeight : Height;
     static std::vector<uint8_t> opaque;
@@ -1661,9 +1871,10 @@ int compose_game(uint32_t *out, int width, int height, int native_x0, const uint
     opaque.assign(width * rows, 0);
     terrain.assign(width * rows, 0);
     water.clear();
-    const uint8_t *native_opaque = cyc_frame_bg_opaque();
     static std::vector<uint8_t> written;
     written.assign(NativeWidth * PlayfieldHeight, 0);
+    static std::vector<LavaTop> lava_tops;
+    lava_tops.clear();
     if (rebuild && !bonus_scene) {
         uint8_t chr_banks[] = {ram[0x719], ram[0x71a]};
         // The result and dialogue font takes over the second bank. Keep the room's terrain graphics.
@@ -1679,6 +1890,10 @@ int compose_game(uint32_t *out, int width, int height, int native_x0, const uint
         const uint8_t *solid_limits = cart_size > 0x1e97 ? cart + 0x1e94 : nullptr;
         const uint32_t water_body = smb3::dim(style.atmosphere == smb3::Atmosphere::Bubbles ? 0x32477fac : 0x884386ca, light);
         const uint32_t water_crest = smb3::dim(0xbcdcf6ff, light);
+        // The pack's lava: four 16-pixel frames of the surface above a 16 x 16 fill tile.
+        const Image &lava = pack("Tilesets/Liquids.png");
+        const bool lava_art = lava.width == 64 && lava.height == 128;
+        const int lava_frame = tick / 8 % 4 * 16;
         // Decode each visible metatile once with this frame's CHR bank, palette and animation.
         static std::array<MetatileFrame, 512> metatiles;
         std::array<bool, 512> decoded{};
@@ -1689,16 +1904,22 @@ int compose_game(uint32_t *out, int width, int height, int native_x0, const uint
             const auto material = solid_limits ? smb3::water_tile(tileset, tile, water_limits, solid_limits) :
                 smb3::WaterTile::Dry;
             const bool liquid = material == smb3::WaterTile::Fill || material == smb3::WaterTile::Wave;
+            const bool surface = tile == 0x94, pack_lava = lava_art && smb3::lava_tile(tileset, tile);
             for (int y = 0; y < 16; ++y)
                 for (int x = 0; x < 16; ++x) {
                     const int i = y * 16 + x;
                     const unsigned texel = terrain_texel(tile, tileset, chr_banks, x, y);
                     image.water[i] = smb3::water_overlay(material, texel, y, water_body, water_crest);
-                    image.pixels[i] = liquid ? 0 : terrain_pixel(tile, texel, tileset, x, y, goal, frames);
+                    image.pixels[i] = liquid ? 0 : pack_lava ?
+                        smb3::dim(lava.at(surface ? lava_frame + x : x, (surface ? 32 : 48) + y), light) :
+                        terrain_pixel(tile, texel, tileset, x, y, goal, frames);
                 }
             decoded[key] = true;
             return image;
         };
+        // One-screen Toad houses and map pipes are closed rooms: their wall continues past the
+        // screen edges and fills the empty space around the room, so widescreen has no black void.
+        const int room_wall = end == NativeWidth ? smb3::closed_room_wall(tileset) : -1;
         int water_line = PlayfieldHeight;
         int ordinary_y = 0;
         if (smb3::water_partition(ram[0x100], ram[0x101], ram[0x58b] != 0)) {
@@ -1724,24 +1945,33 @@ int compose_game(uint32_t *out, int width, int height, int native_x0, const uint
             // Extend the interior floor at the goal without repeating its terminal edge.
             const int repeat_from = edge >= 0 && wy / 16 == LevelRows - 1 ? end - 32 : end - 16;
             const int repeat_after = repeat_from + 16;
-            for (int x = std::max(0, origin - camera); x < width;) {
+            for (int x = room_wall >= 0 ? 0 : std::max(0, origin - camera); x < width;) {
                 int wx = camera + x - origin;
                 if (goal_x >= 0 && wx >= repeat_after) wx = repeat_from + (wx & 15);
-                if (wx >= end) break;
+                const bool outside = wx < 0 || wx >= end;
+                if (outside && room_wall < 0) break;
                 const int count = std::min(width - x, 16 - (wx & 15));
                 const int texel = (wy & 15) * 16 + (wx & 15);
-                const auto *tile = room_row ? &metatile(cart[level_tile_address(wx, wy)], edge >= 0 && wx >= edge) : nullptr;
-                const unsigned wave = wave_row ? cart[level_tile_address(wx, raster_y)] : 0;
+                unsigned id = room_row && !outside ? cart[level_tile_address(wx, wy)] : 0;
+                const bool fill = room_wall >= 0 && room_row && (outside || smb3::room_void(tileset, id));
+                if (fill) id = room_wall;
+                if (enhanced && !outside && (wy & 15) == 0 && id == 0x94 && smb3::lava_tile(tileset, id))
+                    lava_tops.push_back({x - (wx & 15), y, wx / 16});
+                const auto *tile = room_row ? &metatile(id, edge >= 0 && wx >= edge) : nullptr;
+                const unsigned wave = wave_row && !outside ? cart[level_tile_address(wx, raster_y)] : 0;
+                // The added wall fades a little with its distance from the room.
+                const int distance = wx < 0 ? -wx : std::max(0, wx - end + 1);
+                const unsigned fill_light = 255 - std::min(distance, 160) * 3 / 5;
                 for (int j = 0; j < count; ++j) {
                     const int dest = y * width + x + j;
                     uint32_t liquid = fixed_water ? water_body : 0;
                     if (tile) {
-                        const uint32_t pixel = tile->pixels[texel + j];
+                        const uint32_t pixel = fill ? smb3::dim(tile->pixels[texel + j], fill_light) : tile->pixels[texel + j];
                         terrain[dest] = pixel;
                         opaque[dest] = pixel >> 24 != 0;
                         if (!fixed_water) liquid = tile->water[texel + j];
                     }
-                    if (wave_row) {
+                    if (wave_row && !outside) {
                         const unsigned value = terrain_texel(wave, tileset, chr_banks, wx + j, raster_y);
                         liquid = smb3::water_overlay(smb3::WaterTile::Wave, value, raster_y & 15, water_body, water_crest);
                     }
@@ -1771,6 +2001,7 @@ int compose_game(uint32_t *out, int width, int height, int native_x0, const uint
             }
         }
     }
+    lava_glow(out, width, lava_tops, light);
     const uint32_t native_black = cyc_render_color_value(0x0f);
     const bool overlays_only = rebuild && !bonus_scene;
     for (int y = 0; y < rows; ++y) {
@@ -1788,6 +2019,8 @@ int compose_game(uint32_t *out, int width, int height, int native_x0, const uint
             const bool box = (dialogue_row && x >= 8 * 8 && x < 25 * 8) || (written_row && written[source]);
             if (overlays_only && !box && !(result_row && !dialogue_row && background[source] != native_black)) continue;
             const int dest = y * width + origin + x;
+            const bool in_panel = x >= panel_left && x < panel_right && y >= panel_top && y < panel_bottom;
+            if (bonus_panel && !in_panel) continue;
             if (box || !level || native_opaque[source]) {
                 opaque[dest] = box ? native_opaque[source] : 1;
                 terrain[dest] = recolor(level ? background[source] : native[source]);
@@ -1801,10 +2034,11 @@ int compose_game(uint32_t *out, int width, int height, int native_x0, const uint
         if (terrain[i] >> 24 == 255) out[i] = terrain[i];
         else if (terrain[i] >> 24) out[i] = smb3::blend(out[i], terrain[i]);
     }
+    if (particles) lava_embers(out, width, lava_tops, tick, light);
     if (level) draw_sprites(out, width, origin, ram, opaque);
     for (size_t i = 0; i < water.size(); ++i)
         if (water[i]) out[i] = smb3::blend(out[i], water[i]);
-    if (level) draw_hud(out, width, native_x0, native, toad_house && inventory_visible(ram), ram);
+    if (level || bonus_panel) draw_hud(out, width, native_x0, native, toad_house && inventory_visible(ram), ram);
     return 1;
 }
 
@@ -1910,7 +2144,7 @@ void power_on(void *) {
     nes_mod_set_function_hook_enabled("smb3.wide-autoscroll", 1);
     for (const char *id : {"smb3.coop-player", "smb3.coop-player-done", "smb3.coop-scrolling", "smb3.coop-die",
                            "smb3.coop-throw", "smb3.coop-special-done", "smb3.coop-block-flower", "smb3.coop-block-leaf",
-                           "smb3.coop-take-flower", "smb3.coop-take-leaf"})
+                           "smb3.coop-take-flower", "smb3.coop-take-leaf", "smb3.coop-platform", "smb3.coop-map-item"})
         nes_mod_set_function_hook_enabled(id, 1);
     smb3::extra_sprites = {};
     smb3::displayed_extra_sprites = {};
@@ -2211,11 +2445,15 @@ bool restart_campaign() {
 
 void frontend_input(void *, uint8_t buttons[2]) {
     if (smb3::coop.enabled) {
-        // The ROM reads controller 1 for the player in RAM; the other controller drives the partner.
-        if (smb3::coop.partner_is_p1) std::swap(buttons[0], buttons[1]);
+        // In a level the ROM reads controller 1 for the player in RAM; the other controller drives the
+        // partner. The map and other screens have no partner: player 1 keeps controller 1 there, even
+        // when player 2 left the level as the lead.
+        if (smb3::coop.partner_is_p1 && smb3::coop_in_level(cyc_cpu_ram())) std::swap(buttons[0], buttons[1]);
         smb3::coop.buttons = !frontend.active || frontend.screen == smb3::Screen::Playing ? buttons[1] : 0;
         buttons[1] = 0;
     }
+    // A confirms CONTINUE or END too, as it does in the remaster's menus.
+    if (game_over_menu(cyc_cpu_ram()) && (buttons[0] & 0x80)) buttons[0] |= 0x10;
     if (!frontend.active) return;
     if (frontend.screen == smb3::Screen::Intro) {
         const auto *ram = cyc_cpu_ram();
@@ -2274,6 +2512,8 @@ const CycHostOption Options[] = {
     {"--coop", false, "Dos jugadores a la vez: el mando 2 controla al compañero"},
     {"--partner", true, "mario | luigi | toad | toadette (jugador 2 en cooperativo)"},
     {"--level", true, "Empezar en un nivel de práctica, p. ej. 1-4 o \"1-Airship\" (pruebas)"},
+    {"--export-assets", true, "Escribir en DIR el arte convertido de resource_packs/ (tools/smb3.py assets)"},
+    {"--install-assets", true, "Instalar ZIP (smb3-pc-assets.zip) como assets/ junto al ejecutable"},
 };
 
 CycHostExtras make_extras() {
@@ -2312,6 +2552,18 @@ extern "C" const CycHostExtras *cyc_host_extras(void) {
 }
 
 extern "C" bool smb3_ui_spanish(void) { return spanish_ui; }
+
+// The launcher (src/ui_host.c) installs smb3-pc-assets.zip when there is no art beside the executable.
+extern "C" bool smb3_assets_missing(void) {
+    const auto base = executable_directory();
+    std::error_code error;
+    return !std::filesystem::is_directory(base / "assets" / "Sprites", error) &&
+           (!std::filesystem::is_directory(base / "resource_packs", error) ||
+            std::filesystem::is_empty(base / "resource_packs", error));
+}
+extern "C" bool smb3_install_assets(const char *zip) {
+    return zip && *zip && install_assets_zip(std::filesystem::u8path(zip), executable_directory() / "assets");
+}
 extern "C" bool smb3_coop_enabled(void) { return smb3::coop.enabled; }
 
 #ifdef CYC_WITH_RECOMP_UI

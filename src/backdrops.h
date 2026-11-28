@@ -9,7 +9,6 @@ enum class Landform { None, Hills, Coast, Forest, Dunes, Peaks, Cliffs, Reef, Cl
 struct Backdrop {
     const char *sky;
     const char *hills;
-    const char *trees;
     uint32_t base;
     uint32_t horizon;
     bool fallback_clouds;
@@ -24,57 +23,59 @@ struct Backdrop {
 
 inline Backdrop level_backdrop(int world, int tileset, int layout, int music, unsigned background, unsigned palette) {
     const bool dark = (background & 15) >= 13;
-    static constexpr Backdrop desert{"Skies/DesertSky.png", "Desert", "DesertTrees", 0xffe6c7af, 0xffc89b7b,
+    static constexpr Backdrop desert{"Skies/DesertSky.png", "Desert", 0xffe6c7af, 0xffc89b7b,
                                     false, Atmosphere::Wind, Scenery::Grass, Landform::Dunes, 180, 142, 116};
-    static constexpr Backdrop snow{"Skies/SnowSky.png", "Snow", "SnowTrees", 0xffd5e8ed, 0xffa3bacb,
+    static constexpr Backdrop snow{"Skies/SnowSky.png", "Snow", 0xffd5e8ed, 0xffa3bacb,
                                   true, Atmosphere::Snow, Scenery::Snow, Landform::Peaks, 202, 108, 142};
-    static constexpr Backdrop cave{nullptr, "Underground", nullptr, 0xff101922, 0xff293848,
-                                  false, Atmosphere::Clear, Scenery::Underground, Landform::Cliffs, 0, 0, 82};
-    static constexpr Backdrop war{"Skies/MountainStars.png", "Volcano", nullptr, 0xff151b25, 0xff473b49,
+    // The pack's underground hills are black; the drawn cliffs (landscape_layer) give caves some depth.
+    static constexpr Backdrop cave{nullptr, nullptr, 0xff101922, 0xff293848,
+                                  false, Atmosphere::Clear, Scenery::Underground, Landform::Cliffs};
+    static constexpr Backdrop war{"Skies/MountainStars.png", "Volcano", 0xff151b25, 0xff473b49,
                                  false, Atmosphere::Embers, Scenery::Volcano, Landform::Peaks, 0, 137, 66, 12};
-    static constexpr Backdrop night_sky{"Skies/MountainStars.png", nullptr, nullptr, 0xff182638, 0xff182638,
+    static constexpr Backdrop night_sky{"Skies/MountainStars.png", nullptr, 0xff182638, 0xff182638,
                                        false, Atmosphere::Clear, Scenery::Night, Landform::None, 158, 160, 0, 12};
     static constexpr Backdrop outdoors[] = {
-        {"Skies/DaySky.png", "Overworld", nullptr, 0xffa8e3da, 0xff63b88c,
+        {"Skies/DaySky.png", "Overworld", 0xffa8e3da, 0xff63b88c,
             true, Atmosphere::Clear, Scenery::Grass, Landform::Hills},
         desert,
-        {"Skies/DaySky.png", "BeachHills", nullptr, 0xffb5e1df, 0xff81b6b0,
+        {"Skies/DaySky.png", nullptr, 0xffb5e1df, 0xff81b6b0,
             true, Atmosphere::Clear, Scenery::Grass, Landform::Coast},
-        {"Skies/DaySky.png", "GardenHill", nullptr, 0xffb8dfca, 0xff80ae7f,
+        {"Skies/DaySky.png", "GardenHill", 0xffb8dfca, 0xff80ae7f,
             true, Atmosphere::Clear, Scenery::Jungle, Landform::Forest},
-        {"Skies/DaySky.png", "Mountain", nullptr, 0xffb5dce0, 0xff8ba7b5,
+        {"Skies/DaySky.png", "Mountain", 0xffb5dce0, 0xff8ba7b5,
             true, Atmosphere::Clear, Scenery::Grass, Landform::Peaks},
         snow,
-        {"Skies/DaySky.png", "Overworld", "PipelandTrees", 0xffb3e1d4, 0xff7bba99,
+        {"Skies/DaySky.png", "Overworld", 0xffb3e1d4, 0xff7bba99,
             true, Atmosphere::Clear, Scenery::Jungle, Landform::Forest},
         war,
     };
     if (tileset == 6 || layout == 6 || music == 0x30)
-        return {"Hills/CastleWater.png", "Underwater", nullptr, 0xff3a5488, 0xff243b63,
+        return {"Hills/CastleWater.png", "Underwater", 0xff3a5488, 0xff243b63,
                 false, Atmosphere::Bubbles, Scenery::Underground, Landform::Reef, 320, 26, 80, 30};
     if (tileset == 2 || layout == 2)
-        return {nullptr, "Castle", nullptr, 0xff0a1117, 0xff222f39,
+        return {nullptr, "Castle", 0xff0a1117, 0xff222f39,
                 false, Atmosphere::Clear, Scenery::Castle, Landform::Cliffs, 0, 0, 176};
-    if (tileset == 8 || tileset == 14 || music == 0x20 || layout == 8 || layout == 14)
+    // Some levels with the underground tiles (3-4, 6-8) are outdoors under the ROM's light sky.
+    if (dark && (tileset == 8 || tileset == 14 || music == 0x20 || layout == 8 || layout == 14))
         return cave;
     if (layout == 15 || layout == 22 || tileset == 7)
-        return {nullptr, nullptr, nullptr, 0xff30251d, 0xff30251d, false, Atmosphere::Clear, Scenery::Bonus};
+        return {nullptr, nullptr, 0xff30251d, 0xff30251d, false, Atmosphere::Clear, Scenery::Bonus};
     if (layout == 21) return war;
     if (tileset == 10) {
         if (palette == 5 || music == 0x50)
-            return {nullptr, nullptr, nullptr, 0xff151c24, 0xff151c24, false, Atmosphere::Clear, Scenery::Night};
+            return {nullptr, nullptr, 0xff151c24, 0xff151c24, false, Atmosphere::Clear, Scenery::Night};
         if (dark) return night_sky;
-        return {"Hills/AirshipHills.png", nullptr, nullptr, 0xffacdce0, 0xffe5f5ee,
+        return {"Hills/AirshipHills.png", nullptr, 0xffacdce0, 0xffe5f5ee,
                 true, Atmosphere::Clear, Scenery::Night, Landform::Cloudbank, 135, 183};
     }
     if (tileset == 4 || tileset == 13 || layout == 4 || layout == 13 || music == 0x09) {
         if (dark) return night_sky;
-        return {"Skies/MountainSky.png", nullptr, nullptr, 0xffafdfdf, 0xffe8f6f1,
+        return {"Skies/MountainSky.png", nullptr, 0xffafdfdf, 0xffe8f6f1,
                 true, Atmosphere::Clear, Scenery::Grass, Landform::Cloudbank, 196, 170};
     }
     if (tileset == 12 || layout == 12) {
         if (dark)
-            return {"Skies/SnowStars.png", "SnowNight", "SnowNightTrees", 0xff162734, 0xff293f56,
+            return {"Skies/SnowStars.png", "SnowNight", 0xff162734, 0xff293f56,
                     false, Atmosphere::Snow, Scenery::Snow, Landform::Peaks, 148, 126, 84, 12};
         return snow;
     }
@@ -176,6 +177,31 @@ inline int atlas_row(Scenery scenery, bool coin) {
     default: return 0;
     }
 }
+
+// Fortress lava (TILE2_LAVATOP and TILE2_LAVABOTTOM in the disassembly).
+inline bool lava_tile(int tileset, unsigned tile) { return tileset == 2 && (tile == 0x94 || tile == 0x95); }
+
+// As in SMB1 Remastered's castles, sparks rise from the lava. Each 16-pixel lava column has up to
+// two embers on their own loops; between rises an ember waits below the surface.
+struct Ember { int dx, dy, size; uint32_t color; };
+inline bool lava_ember(int column, int slot, int tick, Ember &ember) {
+    const unsigned seed = static_cast<unsigned>(column * 2 + slot) * 2654435761u;
+    const int period = 72 + static_cast<int>((seed >> 9) % 56), life = 40 + static_cast<int>((seed >> 5) % 24);
+    const int age = (tick + static_cast<int>(seed >> 18)) % period;
+    if (age >= life || (slot && (seed >> 27) & 1)) return false;
+    const int sway = (age / 6 + static_cast<int>(seed >> 3 & 3)) % 4;
+    ember.dx = static_cast<int>((seed >> 12) % 14) + (sway == 1 ? 1 : sway == 3 ? -1 : 0);
+    ember.dy = -age * (10 + static_cast<int>((seed >> 4) % 6)) / 16;
+    ember.size = age < life / 2 ? 2 : 1;
+    const int stage = age * 3 / life;
+    const unsigned alpha = stage < 2 ? 230 : 230 * (life - age) / (life - life * 2 / 3 + 1);
+    ember.color = alpha << 24 | (stage == 0 ? 0xfff0a0 : stage == 1 ? 0xffa23c : 0xe5512b);
+    return true;
+}
+
+// The wall metatile of one-screen Toad houses (7) and map pipes (14), and the empty tiles around a house.
+inline int closed_room_wall(int tileset) { return tileset == 7 ? 0xe6 : tileset == 14 ? 0xab : -1; }
+inline bool room_void(int tileset, unsigned tile) { return tileset == 7 && (tile == 0x09 || tile == 0x42); }
 
 enum class TileAnimation { None, Question, Brick, Coin };
 inline TileAnimation tile_animation(unsigned tile) {

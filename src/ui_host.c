@@ -47,9 +47,37 @@ static bool cached_rom(const char *cache, char *path, size_t capacity) {
     return valid_rom_file(path);
 }
 
-int smb3_launcher_run_window(const char *title, RecompLauncherCSettings *settings,
-                             const RecompLauncherCGameInfo *game, const char *assets,
-                             const char *initial_rom, char *selected_rom, size_t capacity) {
+// Besides the ROM, a player needs the prepared art: smb3-pc-assets.zip, made by tools/smb3.py assets. One
+// beside the executable is installed by itself; otherwise the player picks it, or cancels to play with
+// the ROM's own art and is asked again next time.
+static void offer_assets(void) {
+    if (!cyc_host_saves_enabled() || !smb3_assets_missing()) return;
+    char path[4096];
+    char *base = SDL_GetBasePath();
+    snprintf(path, sizeof path, "%ssmb3-pc-assets.zip", base ? base : "");
+    SDL_free(base);
+    SDL_RWops *beside = SDL_RWFromFile(path, "rb");
+    if (beside) {
+        SDL_RWclose(beside);
+        if (smb3_install_assets(path)) return;
+    }
+    const char *patterns[] = {"*.zip", "*.ZIP"};
+    while (true) {
+        const int picked = launcher_try_pick_file(
+            smb3_text("SMB3 Remastered — Select the art ZIP (smb3-pc-assets.zip)",
+                      "SMB3 Remastered — Elige el ZIP de arte (smb3-pc-assets.zip)"),
+            patterns, 2, smb3_text("Art ZIP", "ZIP de arte"), path, sizeof path);
+        if (picked <= 0) return; // Cancelled, or no file picker: the ROM's art.
+        if (smb3_install_assets(path)) return;
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, smb3_text("Not the art ZIP", "No es el ZIP de arte"),
+            smb3_text("Select smb3-pc-assets.zip, made with python3 tools/smb3.py assets.",
+                      "Elige smb3-pc-assets.zip, creado con python3 tools/smb3.py assets."), NULL);
+    }
+}
+
+static int pick_rom(const char *title, RecompLauncherCSettings *settings,
+                    const RecompLauncherCGameInfo *game, const char *assets,
+                    const char *initial_rom, char *selected_rom, size_t capacity) {
     if (initial_rom && *initial_rom) return RECOMP_LAUNCHER_RESULT_LAUNCH;
     const char *cache = game->rom_cache_path;
     if (cached_rom(cache, selected_rom, capacity)) return RECOMP_LAUNCHER_RESULT_LAUNCH;
@@ -81,6 +109,16 @@ int smb3_launcher_run_window(const char *title, RecompLauncherCSettings *setting
     cartridge.host_persists_paths = !cyc_host_saves_enabled();
     return recomp_launcher_run_window(smb3_text(title, "SMB3 Remastered - Selector de ROM"),
                                      settings, &cartridge, assets, initial_rom, selected_rom, capacity);
+}
+
+int smb3_launcher_run_window(const char *title, RecompLauncherCSettings *settings,
+                             const RecompLauncherCGameInfo *game, const char *assets,
+                             const char *initial_rom, char *selected_rom, size_t capacity) {
+    // A ROM on the command line (tools, tests, play.sh) skips the questions.
+    const bool command_line = initial_rom && *initial_rom;
+    const int result = pick_rom(title, settings, game, assets, initial_rom, selected_rom, capacity);
+    if (result == RECOMP_LAUNCHER_RESULT_LAUNCH && !command_line) offer_assets();
+    return result;
 }
 
 RecompRuntimeUi *cyc_ui_menu_create(const CycUiHost *host) {

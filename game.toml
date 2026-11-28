@@ -149,3 +149,13 @@ bytes = "D0 08 AC 86 05 D0 03"
 id = "smb3.coop-take-leaf"
 addr = 0xAC2D
 bytes = "D0 08 AD 86 05 D0 03"
+
+[[mod_function_hook]]
+id = "smb3.coop-platform"
+addr = 0xBAA7
+bytes = "20 36 D8 90 42 A5 B4 18"
+
+[[mod_function_hook]]
+id = "smb3.coop-map-item"
+addr = 0xA60B
+bytes = "A9 14 8D ED 03 AE 26 07"

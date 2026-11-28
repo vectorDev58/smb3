@@ -7,7 +7,7 @@
 | [recomp-net](https://github.com/RetroPortingToolKit/recomp-net) | recomp-net contributors | `265945868b1dce4ff8aaffc24df7e367dd0b32cd` | MIT |
 | [rbengine](https://github.com/RetroPortingToolKit/rbengine) | retcomm-rbengine contributors | `2a03e73693acee0fb78076ea058642c931bef12e` | MIT |
 | [libwebp](https://github.com/webmproject/libwebp) | Google Inc. and the WebM Project authors | `4fa21912338357f89e4fd51cf2368325b59e9bd9` (v1.6.0), decoder only | BSD-3-Clause + patent grant |
-| [SDL2](https://github.com/libsdl-org/SDL/tree/release-2.30.0) | Sam Lantinga and SDL contributors | 2.30.0 SDK on Windows, system SDL2 on Linux | zlib |
+| [SDL2](https://github.com/libsdl-org/SDL/tree/release-2.32.10) | Sam Lantinga and SDL contributors | 2.32.10, compiled into the executable on Windows and Linux | zlib |
 | Dear ImGui | Omar Cornut and contributors | Vendored by pinned recomp-ui | MIT |
 | emu2413 | Mitsutaka Okazaki and contributors | Vendored by pinned NESRecomp | MIT |
 | LatoLatin | Lukasz Dziedzic | Lato 2.015 Latin subset | SIL OFL 1.1 |
