@@ -1,11 +1,12 @@
-# Desarrollo
+# Development
 
-- Aplicar Ponytail: cambios pequeños y completos, nombres descriptivos, sin abstracciones para usos hipotéticos.
-- Conservar validaciones, seguridad, manejo de errores y accesibilidad.
-- Reutilizar NESRecomp y recomp-ui sin editar sus checkouts en `.deps/`.
-- Usar la ROM del jugador para las poses, animaciones y máscaras originales. El arte de otros autores llega como resource packs en `resource_packs/`, junto al ejecutable, como en Super Mario Bros. Remastered. El ejecutable lo prepara al arrancar, o lo lee ya convertido de `assets/` (`python3 tools/smb3.py assets`, que también crea `dist/smb3-pc-assets.zip`, sin los iconos de Vryell, para quien solo tenga la ROM). Conserva sus créditos y su licencia.
-- Los commits, el paquete de fuentes y los paquetes del juego contienen código, configuración y avisos de licencia. Las ROM, los gráficos extraídos, los atlas adicionales, la carpeta `assets/`, el ZIP de arte, el C del juego generado, las partidas y `docs/VALIDATION.md` permanecen en rutas privadas e ignoradas por Git.
-- Ejecutar `python3 -m unittest discover -s tests -v` tras modificar las herramientas, y `ctest --test-dir build -C Release --output-on-failure` tras modificar `src/` o `tests/`.
-- Con una ROM local, ejecutar `python3 tools/verify.py` tras cambiar configuración, semillas o motor.
-- Distinguir siempre cobertura automatizada, pantallas comprobadas y una partida terminada, y anotarlo en `docs/VALIDATION.md`.
-- Medir la fluidez en una ventana visible con `CYC_PACING_LOG` (lo que recogen `diagnostics.cmd` y `diagnostics.sh`): los tiempos sin ventana salen más bajos.
+- Write everything in the repository in English: code, comments, messages, help, tests, documentation and commits. Spanish appears only as the in-game translation, in the pairs of texts the Language setting chooses between.
+- Apply Ponytail: small, complete changes, descriptive names, no abstractions for hypothetical uses.
+- Keep validation, security, error handling and accessibility.
+- Reuse NESRecomp and recomp-ui without editing their checkouts in `.deps/`.
+- Use the player's ROM for the original poses, animations and masks. Art by other authors arrives as resource packs in `resource_packs/`, beside the executable, as in Super Mario Bros. Remastered. The executable prepares it at startup, or reads it already converted from `assets/` (`python3 tools/smb3.py assets`, which also creates `dist/smb3-pc-assets.zip`, without Vryell's icons, for players who only have the ROM). Keep its credits and its license.
+- Commits, the source package and the game packages contain code, configuration and license notices. ROMs, extracted graphics, additional atlases, the `assets/` folder, the art ZIP, generated game C code, saves and `docs/VALIDATION.md` stay in private paths ignored by Git.
+- Run `python3 -m unittest discover -s tests -v` after changing the tools, and `ctest --test-dir build -C Release --output-on-failure` after changing `src/` or `tests/`.
+- With a local ROM, run `python3 tools/verify.py` after changing configuration, seeds or the engine.
+- Always tell apart automated coverage, checked screens and a finished playthrough, and record them in `docs/VALIDATION.md`.
+- Measure smoothness in a visible window with `CYC_PACING_LOG` (what `diagnostics.cmd` and `diagnostics.sh` collect): timings without a window come out lower.

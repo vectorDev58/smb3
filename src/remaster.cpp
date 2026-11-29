@@ -120,7 +120,7 @@ struct PracticeState {
         uint8_t *blob = nullptr;
         char error[256]{};
         if (!cyc_state_save(&blob, &size, error, sizeof error)) {
-            std::fprintf(stderr, "Pruebas: %s\n", error);
+            std::fprintf(stderr, "Practice: %s\n", error);
             return false;
         }
         data.reset(blob);
@@ -130,7 +130,7 @@ struct PracticeState {
     bool restore() const {
         char error[256]{};
         if (data && smb3_ui_restore(data.get(), size, error, sizeof error)) return true;
-        std::fprintf(stderr, "Pruebas: %s\n", *error ? error : "Estado no disponible");
+        std::fprintf(stderr, "Practice: %s\n", *error ? error : "state unavailable");
         return false;
     }
 };
@@ -549,7 +549,7 @@ bool export_assets(const char *directory) {
         std::error_code error;
         std::filesystem::create_directories(path.parent_path(), error);
         if (error || !write_png(path, images[name])) {
-            std::fprintf(stderr, "No se pudo escribir %s\n", path.string().c_str());
+            std::fprintf(stderr, "Could not write %s\n", path.string().c_str());
             return false;
         }
         std::printf("%s\n", name.c_str());
@@ -569,8 +569,11 @@ uint32_t crc32(const std::vector<uint8_t> &bytes) {
     return ~crc;
 }
 
-// smb3-pc-assets.zip from tools/smb3.py assets: Sprites/, credits/ and CREDITOS.md, stored or deflated.
+// smb3-pc-assets.zip from tools/smb3.py assets: Sprites/, credits/ and CREDITS.md, stored or deflated.
 // Every file is checked (name, size, CRC) into a staging folder, which then becomes `destination`.
+// CREDITOS.md is the credits page's name in the art ZIPs shared before it was renamed.
+bool credits_page(const std::string &name) { return name == "CREDITS.md" || name == "CREDITOS.md"; }
+
 bool install_assets_zip(const std::filesystem::path &zip, const std::filesystem::path &destination) {
     const auto data = read_file(zip, 64u << 20);
     const auto staging = destination.parent_path() / "assets.tmp";
@@ -593,7 +596,7 @@ bool install_assets_zip(const std::filesystem::path &zip, const std::filesystem:
         const std::string name(reinterpret_cast<const char *>(&data[at + 46]), name_length);
         at += 46 + name_length + little16(&data[at + 30]) + little16(&data[at + 32]);
         if (name.empty() || name.back() == '/') continue; // A folder
-        const bool known = name == "CREDITOS.md" || !name.rfind("Sprites/", 0) || !name.rfind("credits/", 0);
+        const bool known = credits_page(name) || !name.rfind("Sprites/", 0) || !name.rfind("credits/", 0);
         if (!known || name.find("..") != std::string::npos || name.find_first_of("\\:") != std::string::npos ||
             size > (16u << 20) || local + 30 > data.size() || little32(&data[local]) != 0x04034b50) return fail();
         const size_t start = local + 30 + little16(&data[local + 26]) + little16(&data[local + 28]);
@@ -614,13 +617,13 @@ bool install_assets_zip(const std::filesystem::path &zip, const std::filesystem:
         const bool written = output && std::fwrite(file.data(), 1, file.size(), output) == file.size();
         if (output && std::fclose(output)) return fail();
         if (!written) return fail();
-        credits |= name == "CREDITOS.md";
+        credits |= credits_page(name);
         sprites |= !name.rfind("Sprites/", 0);
     }
     if (!credits || !sprites) return fail();
     // Only the ZIP's own entries are replaced: a source build keeps recomp-ui's fonts/ and img/ in assets/.
     std::filesystem::create_directories(destination, error);
-    for (const char *entry : {"Sprites", "credits", "CREDITOS.md"}) {
+    for (const char *entry : {"Sprites", "credits", "CREDITS.md", "CREDITOS.md"}) {
         std::filesystem::remove_all(destination / entry, error);
         if (!error && std::filesystem::exists(staging / entry, error))
             std::filesystem::rename(staging / entry, destination / entry, error);
@@ -644,7 +647,7 @@ bool option(void *, const char *name, const char *value) {
             if (candidate != value) continue;
             load_local_art();
             if (i >= character_count) {
-                std::fprintf(stderr, "%s necesita los resource packs descritos en README.md.\n", Characters[i]);
+                std::fprintf(stderr, "%s needs the resource packs described in README.md.\n", Characters[i]);
                 return false;
             }
             (std::strcmp(name, "--partner") ? character : partner) = i;
@@ -2167,7 +2170,7 @@ void power_on(void *) {
             if (requested_level == (level.number ? level.label(false) : std::to_string(level.world + 1) + "-" + level.label(false)))
                 practice_target = &level;
     if (!requested_level.empty() && !practice_target)
-        std::fprintf(stderr, "SMB3 Remastered: no hay un nivel %s\n", requested_level.c_str());
+        std::fprintf(stderr, "SMB3 Remastered: there is no level %s\n", requested_level.c_str());
     practice_campaign.data.reset();
     practice_boot.data.reset();
     practice_boot.capture();
@@ -2188,9 +2191,9 @@ void power_on(void *) {
 #endif
     if (character >= character_count) character = 0;
     const bool local_art = !pack_sprites.empty();
-    std::fprintf(stderr, "SMB3 Remastered: %s; personaje %s; arte local %s\n",
-                 enhanced ? "activado" : "clasico", Characters[character],
-                 local_art ? "disponible" : "no instalado (ROM)");
+    std::fprintf(stderr, "SMB3 Remastered: %s; character %s; local art %s\n",
+                 enhanced ? "on" : "classic", Characters[character],
+                 local_art ? "available" : "not installed (ROM)");
 }
 
 #ifdef CYC_WITH_RECOMP_UI
@@ -2414,14 +2417,14 @@ void autosave_campaign() {
         write_file(campaign_save_path().replace_extension(".ini"), info.data(), info.size())) {
         campaign_save_world = world;
         campaign_save_players = players;
-    } else std::fprintf(stderr, "SMB3 Remastered: no se pudo guardar la campaña en %s\n", campaign_save_path().string().c_str());
+    } else std::fprintf(stderr, "SMB3 Remastered: could not save the campaign to %s\n", campaign_save_path().string().c_str());
 }
 
 bool load_campaign_save() {
     const auto data = read_file(campaign_save_path(), 64 * 1024 * 1024);
     char error[256]{};
     if (data.empty() || !smb3_ui_restore(data.data(), data.size(), error, sizeof error)) {
-        std::fprintf(stderr, "SMB3 Remastered: %s\n", *error ? error : "partida guardada no disponible");
+        std::fprintf(stderr, "SMB3 Remastered: %s\n", *error ? error : "campaign save unavailable");
         return false;
     }
     practice_campaign.data.reset();
@@ -2505,20 +2508,20 @@ void frontend_frame_end(void *) {
 }
 
 const CycHostOption Options[] = {
-    {"--character", true, "mario | luigi | toad | toadette (apariencia)"},
+    {"--character", true, "mario | luigi | toad | toadette (look)"},
     {"--graphics", true, "classic | remastered"},
     {"--aspect", true, "native | 16:9 | fit"},
-    {"--skip-selection", false, "Omitir la pantalla de personajes (pruebas automatizadas)"},
-    {"--coop", false, "Dos jugadores a la vez: el mando 2 controla al compañero"},
-    {"--partner", true, "mario | luigi | toad | toadette (jugador 2 en cooperativo)"},
-    {"--level", true, "Empezar en un nivel de práctica, p. ej. 1-4 o \"1-Airship\" (pruebas)"},
-    {"--export-assets", true, "Escribir en DIR el arte convertido de resource_packs/ (tools/smb3.py assets)"},
-    {"--install-assets", true, "Instalar ZIP (smb3-pc-assets.zip) como assets/ junto al ejecutable"},
+    {"--skip-selection", false, "Skip character selection (automated tests)"},
+    {"--coop", false, "Two players at once: controller 2 controls the partner"},
+    {"--partner", true, "mario | luigi | toad | toadette (player 2 in co-op)"},
+    {"--level", true, "Start in a practice level, e.g. 1-4 or \"1-Airship\" (tests)"},
+    {"--export-assets", true, "Write the converted art from resource_packs/ to DIR (tools/smb3.py assets)"},
+    {"--install-assets", true, "Install ZIP (smb3-pc-assets.zip) as assets/ beside the executable"},
 };
 
 CycHostExtras make_extras() {
     for (int registered : ActorHooksRegistered)
-        if (!registered) { std::fprintf(stderr, "No se pudo registrar la adaptacion panoramica.\n"); std::abort(); }
+        if (!registered) { std::fprintf(stderr, "Could not register the widescreen adaptation.\n"); std::abort(); }
     CycHostExtras extras{};
     extras.view_modes = 7;
     extras.initial_fit_width = 426;

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Importar, compilar y jugar SMB3 PC. Solo necesita la biblioteca estandar."""
+"""Import, build and play SMB3 PC. Needs only the standard library."""
 import argparse
 import hashlib
 import json
@@ -15,7 +15,7 @@ ROM_SIZE = 393232
 ROM_SHA256 = "6ea0777ca520ba7ad7b0ea0f6452140d59aa0b1dffe5045cb1e8020dde10c267"
 
 
-def read_rom(source, *, spanish=True):
+def read_rom(source, *, spanish=False):
     source = Path(source)
     if source.suffix.lower() == ".zip":
         with zipfile.ZipFile(source) as archive:
@@ -25,7 +25,7 @@ def read_rom(source, *, spanish=True):
                 raise ValueError("El ZIP debe contener exactamente una ROM .nes." if spanish else
                                  "The ZIP must contain exactly one .nes ROM.")
             if entries[0].file_size != ROM_SIZE:
-                raise ValueError("La ROM del ZIP tiene un tamano distinto al esperado." if spanish else
+                raise ValueError("La ROM del ZIP tiene un tamaño distinto al esperado." if spanish else
                                  "The ROM inside the ZIP has an unexpected size.")
             data = archive.read(entries[0])
     else:
@@ -39,7 +39,7 @@ def read_rom(source, *, spanish=True):
     return data
 
 
-def import_rom(source, destination=None, *, spanish=True):
+def import_rom(source, destination=None, *, spanish=False):
     data = read_rom(source, spanish=spanish)
     destination = Path(destination) if destination else ROOT / "private/baserom.nes"
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -75,11 +75,11 @@ def prepare_dependencies():
                                   check=True, capture_output=True, text=True)
         current = head.stdout.strip()
         if current != revision:
-            raise ValueError(f"{destination} tiene otra revision. Conserva tus cambios antes de reemplazarla.")
+            raise ValueError(f"{destination} is at another revision. Keep your changes before replacing it.")
         changes = subprocess.check_output(
             ["git", "-C", str(destination), "status", "--porcelain", "--untracked-files=no"], text=True)
         if changes:
-            raise ValueError(f"{destination} tiene cambios locales; se conservan. Usa las revisiones de dependencies.json para esta compilacion.")
+            raise ValueError(f"{destination} has local changes; they are kept. This build needs the revisions in dependencies.json.")
     run(["git", "-C", ROOT / ".deps/nesrecomp", "submodule", "update", "--init", "--depth", "1",
          "lib/recomp-net", "lib/retcomm-rbengine"])
 
@@ -106,7 +106,7 @@ def build(native=False):
     run(["cmake", "--build", ROOT / "build", "--config", "Release", "--parallel", "4"])
     ensure_config()
     install_assets()
-    print(f"Listo: {executable()}")
+    print(f"Done: {executable()}")
 
 
 def ensure_config():
@@ -140,28 +140,28 @@ def play():
         return 1
 
 
-ASSET_CREDITS = """# Arte preparado para SMB3 Remastered PC
+ASSET_CREDITS = """# Art prepared for SMB3 Remastered PC
 
-Arte de fans ya convertido para el juego, para uso personal y sin fines comerciales. No lo vendas ni lo
-subas a GitHub o a los paquetes del juego. Si compartes `smb3-pc-assets.zip`, compártelo completo, con
-esta página y `credits/`.
+Fan art already converted for the game, for personal, non-commercial use. Do not sell it or upload it
+to GitHub or to the game packages. If you share `smb3-pc-assets.zip`, share it whole, with this page
+and `credits/`.
 
-- Los archivos de SMB3-mastered van tal como los publicó su autor. CC BY-NC-ND 4.0 permite compartirlos
-  así, con su crédito y sin fines comerciales, pero no versiones modificadas.
-- Los atlas `Campaign`, `Selector`, `Map` y `Airborne` de Mario, Luigi, Toad y Toadette recortan y
-  reordenan las dos hojas expandidas de la tabla.
-- Los iconos de botones de Vryell no se pueden redistribuir. Solo están en tu propia carpeta `assets/`,
-  no en el ZIP; sin ellos, el juego muestra los botones como texto.
+- SMB3-mastered's files are included exactly as their author published them. CC BY-NC-ND 4.0 allows
+  sharing them this way, with credit and not for profit, but not modified versions.
+- The `Campaign`, `Selector`, `Map` and `Airborne` atlases for Mario, Luigi, Toad and Toadette crop
+  and rearrange the two expanded sheets in the table.
+- Vryell's button icons cannot be redistributed. They are only in your own `assets/` folder, not in
+  the ZIP; without them the game shows the buttons as text.
 
-| Fuente | Autores | Licencia o condiciones |
+| Source | Authors | License or terms |
 | --- | --- | --- |
-| [SMB3-mastered v0.9](https://gamebanana.com/mods/621828) | RadzPrower. Sprites originales de SMB3 y SMM2: Nintendo | CC BY-NC-ND 4.0 |
-| [Expanded SMM2 SMB3 sprites, hoja 143355](https://www.spriters-resource.com/custom_edited/mariocustoms/sheet/143355/) | GlacialSiren484, SuperCoolFernie, PixelMarioXP | Las del autor en la página |
-| [Expanded SMM2 SMB3 sprites, hoja actualizada](https://www.newgrounds.com/art/view/glacialsiren484/sprite-sheet-expanded-smm2-smb3-sprites-for-mario-luigi-toad-and-toadette) | GlacialSiren484 | CC BY-NC |
-| [Controller & Keyboard Icons](https://vryell.itch.io/controller-keyboard-icons) | Vryell | No revender ni redistribuir |
+| [SMB3-mastered v0.9](https://gamebanana.com/mods/621828) | RadzPrower. Original SMB3 and SMM2 sprites: Nintendo | CC BY-NC-ND 4.0 |
+| [Expanded SMM2 SMB3 sprites, sheet 143355](https://www.spriters-resource.com/custom_edited/mariocustoms/sheet/143355/) | GlacialSiren484, SuperCoolFernie, PixelMarioXP | The author's terms on the page |
+| [Expanded SMM2 SMB3 sprites, updated sheet](https://www.newgrounds.com/art/view/glacialsiren484/sprite-sheet-expanded-smm2-smb3-sprites-for-mario-luigi-toad-and-toadette) | GlacialSiren484 | CC BY-NC |
+| [Controller & Keyboard Icons](https://vryell.itch.io/controller-keyboard-icons) | Vryell | No reselling or redistribution |
 
-Las dos hojas expandidas editan sprites de Super Mario Maker 2, de Nintendo.
-Para regenerar la carpeta y el ZIP: `python3 tools/smb3.py assets`.
+Both expanded sheets edit sprites from Nintendo's Super Mario Maker 2.
+To rebuild the folder and the ZIP: `python3 tools/smb3.py assets`.
 """
 
 # Vryell's terms forbid redistributing the icons, so they stay out of the ZIP.
@@ -169,19 +169,19 @@ UNSHARED_ASSETS = ("Sprites/Controls/Hints.png", "credits/Controllers and Keyboa
 
 
 def install_assets():
-    """Copia assets/ junto al ejecutable, donde el juego busca assets/Sprites antes que resource_packs/."""
+    """Copy assets/ beside the executable, where the game reads assets/Sprites before resource_packs/."""
     source, target = ROOT / "assets", executable().parent / "assets"
     if not (source / "Sprites").is_dir() or not target.parent.is_dir():
         return
-    shutil.rmtree(target / "Sprites", ignore_errors=True)  # Quita el arte que ya no está en assets/.
+    shutil.rmtree(target / "Sprites", ignore_errors=True)  # Drops art that is no longer in assets/.
     shutil.copytree(source, target, dirs_exist_ok=True)
 
 
 def prepare_assets():
-    """Guarda en assets/ el arte de resource_packs/ ya convertido, para no depender de las descargas."""
+    """Save the art from resource_packs/ in assets/, already converted, so it does not depend on the downloads."""
     binary, rom = executable(), ROOT / "private/baserom.nes"
     if not binary.is_file():
-        raise ValueError("Compila primero: python3 tools/smb3.py build")
+        raise ValueError("Build first: python3 tools/smb3.py build")
     read_rom(rom)
     packs = binary.parent / "resource_packs"
     staging, destination = ROOT / "assets.tmp", ROOT / "assets"
@@ -199,23 +199,23 @@ def prepare_assets():
                             cwd=binary.parent, capture_output=True, text=True, errors="replace")
     if result.returncode:
         shutil.rmtree(staging, ignore_errors=True)
-        raise ValueError(f"El juego no pudo convertir el arte:\n{result.stderr.strip()}")
+        raise ValueError(f"The game could not convert the art:\n{result.stderr.strip()}")
     if not (staging / "Sprites").is_dir():
         shutil.rmtree(staging, ignore_errors=True)
-        raise ValueError(f"No hay arte en {packs}. Coloca ahí los resource packs descritos en README.md.")
-    (staging / "CREDITOS.md").write_text(ASSET_CREDITS, encoding="utf-8")
+        raise ValueError(f"No art in {packs}. Place the resource packs described in README.md there.")
+    (staging / "CREDITS.md").write_text(ASSET_CREDITS, encoding="utf-8")
     shutil.rmtree(destination, ignore_errors=True)
     staging.replace(destination)
     install_assets()
     archive = assets_zip(destination)
     converted = [line for line in result.stdout.splitlines() if line.endswith(".png")]
     files = sum(1 for path in (destination / "Sprites").rglob("*") if path.is_file())
-    print(f"Listo: {destination} ({files} archivos; convertidos: {', '.join(converted) or 'ninguno'})")
-    print(f"Para compartir junto a la ROM: {archive}")
+    print(f"Done: {destination} ({files} files; converted: {', '.join(converted) or 'none'})")
+    print(f"To share alongside the ROM: {archive}")
 
 
 def assets_zip(source):
-    """El arte preparado en un ZIP que el juego instala junto al ejecutable, sin los iconos de Vryell."""
+    """The prepared art in a ZIP that the game installs beside the executable, without Vryell's icons."""
     destination = ROOT / "dist/smb3-pc-assets.zip"
     destination.parent.mkdir(exist_ok=True)
     temporary = destination.with_suffix(".tmp")
@@ -242,11 +242,11 @@ def source_files():
         if relative.parts[0] not in folders and relative.as_posix() not in top_files:
             continue
         if path.is_symlink():
-            raise ValueError(f"El paquete de fuentes no admite enlaces simbolicos: {relative}")
+            raise ValueError(f"The source package does not accept symbolic links: {relative}")
         if path.is_file() and "__pycache__" not in relative.parts:
             if relative.as_posix() not in top_files and (path.suffix.lower() not in public_extensions or
                     path.name in {"character_art.h", "runtime_hooks.inc"}):
-                raise ValueError(f"Archivo privado o recurso gráfico dentro de las fuentes: {relative}")
+                raise ValueError(f"Private file or graphics asset inside the sources: {relative}")
             yield path
 
 
@@ -257,24 +257,24 @@ def source_zip():
     with zipfile.ZipFile(destination, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         for path in paths:
             archive.write(path, Path("smb3-pc") / path.relative_to(ROOT))
-    print(f"Fuentes sin ROM ({len(paths)} archivos): {destination}")
+    print(f"Sources without ROM ({len(paths)} files): {destination}")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    importer = commands.add_parser("import-rom", help="Importa tu .nes o .zip en private/.")
+    importer = commands.add_parser("import-rom", help="Import your .nes or .zip into private/.")
     importer.add_argument("source", type=Path)
-    builder = commands.add_parser("build", help="Descarga las dependencias fijadas y compila.")
+    builder = commands.add_parser("build", help="Download the pinned dependencies and build.")
     builder.add_argument("--native", action="store_true",
-                         help="Traduce tu ROM a codigo nativo: el doble de rapido, solo para este equipo.")
-    commands.add_parser("play", help="Abre el lanzador; compila si hace falta.")
-    commands.add_parser("assets", help="Guarda en assets/ y en dist/smb3-pc-assets.zip el arte de resource_packs/ ya convertido.")
-    commands.add_parser("source-zip", help="Crea un ZIP de fuentes sin ROM, partidas ni dependencias.")
+                         help="Translate your ROM to native code: twice as fast, for this computer only.")
+    commands.add_parser("play", help="Open the launcher; builds when needed.")
+    commands.add_parser("assets", help="Save the art from resource_packs/, already converted, in assets/ and dist/smb3-pc-assets.zip.")
+    commands.add_parser("source-zip", help="Create a source ZIP without ROM, saves or dependencies.")
     args = parser.parse_args()
     try:
         if args.command == "import-rom":
-            print(f"ROM verificada e importada: {import_rom(args.source)}")
+            print(f"ROM verified and imported: {import_rom(args.source)}")
         elif args.command == "build":
             build(native=args.native)
         elif args.command == "source-zip":

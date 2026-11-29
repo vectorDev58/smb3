@@ -12,7 +12,7 @@ set(NESRECOMP_RECOMP_UI "${CMAKE_SOURCE_DIR}/.deps/recomp-ui" CACHE STRING "Laun
 set(NESRECOMP_GAME_VERSION "${PROJECT_VERSION}" CACHE STRING "Game version")
 if(NOT EXISTS "${NESRECOMP_ROOT}/runner/cyc/project.cmake" OR NOT EXISTS "${CMAKE_SOURCE_DIR}/.deps/libwebp/CMakeLists.txt"
     OR NOT EXISTS "${CMAKE_SOURCE_DIR}/.deps/SDL2/CMakeLists.txt")
-    message(FATAL_ERROR "Descarga las dependencias: python3 tools/smb3.py build")
+    message(FATAL_ERROR "Download the dependencies first: python3 tools/smb3.py build")
 endif()
 if(NOT NESRECOMP_HEADLESS)
     # SDL is compiled into the executable, so players need no SDL2.dll or libSDL2. On Linux it still
@@ -33,7 +33,7 @@ if(SMB3_NATIVE_RECOMP)
     set(SMB3_ROM "${CMAKE_SOURCE_DIR}/private/baserom.nes" CACHE FILEPATH "SMB3 USA original ROM")
     file(SHA256 "${SMB3_ROM}" rom_sha256)
     if(NOT rom_sha256 STREQUAL SMB3_ROM_SHA256)
-        message(FATAL_ERROR "Esta version necesita Super Mario Bros. 3 (USA), PRG0. Consulta README.md.")
+        message(FATAL_ERROR "This build needs Super Mario Bros. 3 (USA), PRG0. See README.md.")
     endif()
     nesrecomp_add_cycle_game(smb3 ROM "${SMB3_ROM}"
         GAME_CONFIG "${CMAKE_SOURCE_DIR}/game.toml" PLAYERS 2 REGION NTSC

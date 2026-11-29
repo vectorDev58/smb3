@@ -15,10 +15,10 @@ from smb3 import ROOT, executable, read_rom
 def cpu_ram_from_log(path):
     data = path.read_bytes()
     if data[:12] != b"CYCFRAME\x02\x00\x00\x00":
-        raise ValueError("Formato inesperado de la captura de memoria.")
+        raise ValueError("Unexpected memory capture format.")
     header = struct.unpack_from("<9I", data, 12)
     if header[3] != 2048 or len(data) != 12 + 36 + 288 + sum(header[3:]):
-        raise ValueError("La captura debe contener exactamente un fotograma completo.")
+        raise ValueError("The capture must contain exactly one complete frame.")
     return data[12 + 36 + 288:12 + 36 + 288 + 2048]
 
 
@@ -38,7 +38,7 @@ def main():
         output = result.stdout + result.stderr
         (out / (name + ".log")).write_text(output, encoding="utf-8")
         if (result.returncode == 0) != success:
-            raise RuntimeError(f"Fallo en {name}; consulta {out / (name + '.log')}")
+            raise RuntimeError(f"{name} failed; see {out / (name + '.log')}")
         return output
 
     route = ROOT / "tests/fixtures/first-level.txt"
@@ -65,7 +65,7 @@ def main():
     assert restored, "Empty state replay"
     first = int(restored[0].split()[0])
     assert 300 <= first < 600 and lines[first:] == restored, "Save/load changed the resumed game"
-    print("1-1: imagen, audio, CPU y memoria coinciden; guardar/cargar conserva la continuacion.", flush=True)
+    print("1-1: picture, audio, CPU and memory match; save/load keeps the continuation.", flush=True)
 
     worlds = []
     for world in range(8):
@@ -84,7 +84,7 @@ def main():
         ram = cpu_ram_from_log(out / f"world-{world + 1}.bin")
         assert ram[0x0727] == world and ram[0x070A] == 0, f"World {world + 1} map did not load"
         worlds.append(world + 1)
-    print("Mapas de los mundos 1 a 8: cargan y coinciden entre ambas ejecuciones.", flush=True)
+    print("World maps 1 to 8: they load and match between both runs.", flush=True)
 
     for name, offset in (("wrong-rom", 16), ("wrong-graphics", 16 + 262144)):
         wrong = bytearray(rom.read_bytes())
@@ -109,7 +109,7 @@ def main():
         "complete_playthrough_verified": False,
     }
     (out / "result.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
-    print(f"Verificacion correcta. Cobertura nativa en la ruta: {summary['native_coverage']}. Resultados: {out}")
+    print(f"Verification passed. Native coverage on the route: {summary['native_coverage']}. Results: {out}")
 
 
 if __name__ == "__main__":

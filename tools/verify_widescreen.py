@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pruebas locales de enemigos y combate panoramico; requieren la ROM PRG0."""
+"""Local checks of enemies and combat in the widescreen view; they need the PRG0 ROM."""
 import hashlib
 import json
 import re
@@ -61,10 +61,10 @@ def main():
         result = subprocess.run([str(binary), str(rom), "--no-save", *map(str, options)],
                                 cwd=binary.parent, capture_output=True, timeout=180)
         (out / f"{name}.log").write_bytes(result.stdout + result.stderr)
-        assert result.returncode == 0, f"Fallo en {name}; consulta su log"
-        assert b"not committed" not in result.stderr, f"Llamada rechazada en {name}"
+        assert result.returncode == 0, f"{name} failed; see its log"
+        assert b"not committed" not in result.stderr, f"Call rejected in {name}"
         failures = re.search(rb"(\d+) failed", result.stdout)
-        assert failures and int(failures[1]) == 0, f"Una rutina no termino en {name}"
+        assert failures and int(failures[1]) == 0, f"A routine did not finish in {name}"
 
     route = out / "idle.txt"
     route.write_text("12 START\n13 NONE\n68 START\n69 NONE\n328 RIGHT\n329 NONE\n"
@@ -84,16 +84,16 @@ def main():
         _, ram, cart = next(captures(memory))
         current_chests = bytes(value & 15 for value in cart[0x1f2e:0x1f3e])
         if chest_bits is None: chest_bits = current_chests
-        assert current_chests == chest_bits, "La ampliacion altero los bits de los cofres"
+        assert current_chests == chest_bits, "The widening changed the chest bits"
         actors = [i for i in range(5) if ram[0x661 + i]]
         assert len(actors) == expected, (name, actors)
         for slot in actors:
             index = ram[0x659 + slot]
             assert index < 48 and ram[0x671 + slot] == cart[0x1b41 + index * 3], "Objeto cargado incorrectamente"
-            assert ram[0x651 + slot] == 0, "Un enemigo visible conserva el recorte NES"
+            assert ram[0x651 + slot] == 0, "A visible enemy keeps the NES culling"
         assert struct.unpack_from(">II", (out / f"{name}.png").read_bytes(), 16) == (width, 240)
         counts[width] = len(actors)
-    print("Cuatro anchos: 1, 2, 3 y 5 actores activos, con identidad y visibilidad comprobadas.", flush=True)
+    print("Four widths: 1, 2, 3 and 5 active actors, with identity and visibility checked.", flush=True)
 
     options = ["--load-state", initial, "--frames", 700, "--aspect", "fit", "--present-size", "1280x720"]
     run("attacks", *options, "--hash-out", out / "attacks.hash", "--frame-log", out / "attacks.bin",
@@ -117,7 +117,7 @@ def main():
                 shots.append((frame, ram[0x5c9 + slot] + high * 256))
     assert any(x >= 256 for _, x in shots) and any(x < 256 for _, x in shots)
     assert all(abs(b[1] - a[1]) <= 4 for a, b in zip(shots, shots[1:]) if b[0] == a[0] + 1)
-    print("Ataque de piranha cruza 256 sin desaparecer; interprete y guardar/cargar coinciden.", flush=True)
+    print("Piranha attack crosses 256 without vanishing; interpreter and save/load match.", flush=True)
 
     for name, world_high, expected_hit in (("distant-hit", 1, False), ("near-hit", 0, True)):
         controls = out / f"{name}.txt"
@@ -128,9 +128,9 @@ def main():
             "--aspect", "fit", "--present-size", "1280x720", "--frame-log", out / f"{name}.bin",
             "--frame-log-frames", "634:634")
         _, ram, _ = next(captures(out / f"{name}.bin"))
-        assert bool(ram[0xf1]) == expected_hit, f"Colision incorrecta en {name}"
+        assert bool(ram[0xf1]) == expected_hit, f"Wrong collision in {name}"
 
-    # QA asistida: los dos emisores se colocan fuera del cuadro NES en la misma sala.
+    # Assisted QA: both emitters are placed outside the NES frame in the same room.
     for name, kind in (("bullet", 0xbc), ("cannonball", 0xc2)):
         controls = out / f"{name}.txt"
         controls.write_text(f"450 HOLD 7B44 {kind:02X}\n450 HOLD 7B45 17\n450 HOLD 7B46 19\n", encoding="ascii")
@@ -145,8 +145,8 @@ def main():
             else:
                 fired |= any(cart[0x1fc6 + i] == 11 and projectile_metadata(cart, i)[0] < 16 and
                              projectile_metadata(cart, i)[0] * 256 + ram[0x5c9 + i] >= 256 for i in range(8))
-        assert fired, f"{name} no disparo en el margen panoramico"
-    print("Colisiones cercanas/lejos y emisores Bullet Bill/cannonball comprobados (fixtures asistidas).", flush=True)
+        assert fired, f"{name} did not fire in the widescreen margin"
+    print("Near/far collisions and Bullet Bill/cannonball emitters checked (assisted fixtures).", flush=True)
     fire_route = out / "fire-start.txt"
     fire_route.write_text(route.read_text().replace("69 NONE\n", "69 NONE\n69 HOLD 0746 02\n"), encoding="ascii")
     fire_state = out / "fire-start.cycstate"
@@ -164,8 +164,8 @@ def main():
         camera = ram[0x12] * 256 + ram[0xfd]
         player_outside |= any(cart[0x1ce1 + i] and projectile_metadata(cart, i + 8)[1] == cart[0x1ce1 + i] and
                               projectile_metadata(cart, i + 8)[0] * 256 + cart[0x1ce5 + i] >= camera + 256 for i in range(2))
-    assert player_outside, "Los disparos de Mario siguen limitados al cuadro NES"
-    print("El fuego de Mario tambien atraviesa el antiguo borde (posicion y traje asistidos para QA).", flush=True)
+    assert player_outside, "Mario's shots are still limited to the NES frame"
+    print("Mario's fire also crosses the old edge (position and suit assisted for QA).", flush=True)
 
     shell = ("450 POKE 0661-0668 00\n450 HOLD 7B10-7B3F 80\n450 POKE 0674 6D\n"
              "450 POKE 0664 05\n450 POKE 0079 00\n450 POKE 0094 F8\n450 POKE 008B 01\n"
@@ -181,29 +181,29 @@ def main():
         return list(captures(out / f"{name}.bin"))
 
     near = fixture("shell-near", shell)
-    assert any(ram[0x665] == 6 for _, ram, _ in near), "El caparazon no golpea al otro lado de 256"
+    assert any(ram[0x665] == 6 for _, ram, _ in near), "The shell does not hit across 256"
     far = fixture("shell-far", shell + "450 POKE 007A 02\n")
-    assert all(ram[0x665] == 2 for _, ram, _ in far), "El caparazon golpea a una pagina de distancia"
+    assert all(ram[0x665] == 2 for _, ram, _ in far), "The shell hits a page away"
     wall = shell.replace("0094 F8", "0094 E0") + "450 POKE 0665 00\n450 POKE 6340 67\n"
     broken = fixture("shell-wall", wall)
-    assert broken[0][2][0x340] == 0x67 and broken[-1][2][0x340] == 0x80, "No rompe el ladrillo en el borde NES"
+    assert broken[0][2][0x340] == 0x67 and broken[-1][2][0x340] == 0x80, "It does not break the brick at the NES edge"
     retained = fixture("actor-retained", "450 POKE 0661-0668 00\n450 HOLD 7B10-7B3F 80\n"
         "450 POKE 0674 72\n450 POKE 0664 02\n450 POKE 065C 02\n450 HOLD 0079 01\n"
         "450 HOLD 0094 90\n450 HOLD 008B 00\n450 HOLD 00A6 D8\n450 HOLD 0553 FF\n", frames=500)
-    assert all(ram[0x664] == 2 and ram[0x65c] == 2 for _, ram, _ in retained), "Se reinicia un enemigo visible"
+    assert all(ram[0x664] == 2 and ram[0x65c] == 2 for _, ram, _ in retained), "A visible enemy restarts"
     falling = ("450 POKE 0661-0668 00\n450 HOLD 7B10-7B3F 80\n450 UNHOLD 7B12\n"
         "450 POKE 7B12 80\n450 POKE 7B47 72\n450 POKE 7B48 19\n450 POKE 7B49 19\n"
         "450 POKE 0674 72\n450 POKE 0664 02\n450 POKE 065C 02\n450 POKE 0079 01\n"
         "450 POKE 0094 90\n450 POKE 008B 01\n450 POKE 00A6 F0\n450 POKE 00D3 40\n450 HOLD 0553 FF\n")
     dormant = fixture("actor-fallen", falling, frames=500)
     assert all(not any(ram[0x661 + i] and ram[0x659 + i] == 2 for i in range(5))
-               and cart[0x1b12] & 0xc0 == 0xc0 for frame, ram, cart in dormant if frame >= 460), "Reaparece al caer dentro del panoramico"
+               and cart[0x1b12] & 0xc0 == 0xc0 for frame, ram, cart in dormant if frame >= 460), "It respawns when falling inside the widescreen view"
     returned = fixture("actor-returned", falling + "500 POKE 0012 03\n500 POKE 00FD 20\n"
         "500 POKE 0075 03\n500 POKE 0090 A0\n510 POKE 0012 00\n510 POKE 00FD 00\n"
         "510 POKE 0075 00\n510 POKE 0090 80\n", frames=535)
     assert any(ram[0x661 + i] and ram[0x659 + i] == 2 for frame, ram, _ in returned if frame >= 515
-               for i in range(5)), "No vuelve a activarse al salir de la zona y regresar"
-    print("Caparazones: impacto, distancia real y ladrillo en 256; enemigo visible conservado (QA asistida).", flush=True)
+               for i in range(5)), "It does not reactivate after leaving the area and coming back"
+    print("Shells: hit, real distance and brick at 256; visible enemy kept (assisted QA).", flush=True)
 
     # Co-op: controller 2 runs the partner through the ROM's own player and object code.
     stomp = "450 2:RIGHT\n530 2:RIGHT+A\n544 2:RIGHT\n"
@@ -212,22 +212,22 @@ def main():
             extra=("--coop", "--interp-only", "--hash-out", out / "coop-stomp-interpreter.hash"))
     assert (out / "coop-stomp.hash").read_bytes() == (out / "coop-stomp-interpreter.hash").read_bytes()
     final = stomped[-1][1]
-    assert final[0x665] != 2 and final[0x715:0x718] != bytes(3), "El compañero no pisa al Goomba"
-    assert all(ram[0x75] * 256 + ram[0x90] == 24 for _, ram, _ in stomped), "El mando 2 movió al jugador 1"
+    assert final[0x665] != 2 and final[0x715:0x718] != bytes(3), "The partner does not stomp the Goomba"
+    assert all(ram[0x75] * 256 + ram[0x90] == 24 for _, ram, _ in stomped), "Controller 2 moved player 1"
     # Player 1 walks into the Goomba: the partner takes the lead instead of ending the level.
     takeover = fixture("coop-takeover", "450 1:RIGHT\n", frames=660, extra=("--coop",))
-    assert all(not ram[0xf1] and not ram[0x14] for _, ram, _ in takeover), "La muerte del líder terminó el nivel"
-    assert not any(ram[0x4f4] & 1 for _, ram, _ in takeover), "Sonó la música de muerte con el compañero vivo"
+    assert all(not ram[0xf1] and not ram[0x14] for _, ram, _ in takeover), "The leader's death ended the level"
+    assert not any(ram[0x4f4] & 1 for _, ram, _ in takeover), "The death music played with the partner alive"
     # Player 2 then loses the level as the lead (time up): on the map, player 1 leads again with controller 1.
     mapped = fixture("coop-map-controls", "450 1:RIGHT\n600 1:NONE\n600 POKE 05EE 00\n600 POKE 05EF 00\n"
                      "600 POKE 05F0 01\n1100 1:RIGHT\n1140 1:NONE\n", frames=1200,
                      extra=("--coop", "--save-state", f"640:{out / 'coop-map-level.cycstate'}",
                             "--save-state", f"1199:{out / 'coop-map-controls.cycstate'}"))
     on_map = {frame: ram for frame, ram, _ in mapped}
-    assert coop_state(out / "coop-map-level.cycstate")["partner_is_p1"], "El jugador 2 no quedó como líder"
-    assert not coop_state(out / "coop-map-controls.cycstate")["partner_is_p1"], "El jugador 1 no recupera el mando en el mapa"
-    assert on_map[1099][0x70a] == 0 and on_map[1199][0x79] > on_map[1099][0x79], "El mando 1 no mueve al jugador en el mapa"
-    print("Cooperativo: pisotón del compañero, mandos separados, relevo al morir el líder e intérprete igual.", flush=True)
+    assert coop_state(out / "coop-map-level.cycstate")["partner_is_p1"], "Player 2 did not become the leader"
+    assert not coop_state(out / "coop-map-controls.cycstate")["partner_is_p1"], "Player 1 does not get the controller back on the map"
+    assert on_map[1099][0x70a] == 0 and on_map[1199][0x79] > on_map[1099][0x79], "Controller 1 does not move the player on the map"
+    print("Co-op: partner stomp, separate controllers, takeover when the leader dies, and the interpreter matches.", flush=True)
 
     # Both players running through 1-1's enemies overran the NES's frame: about one logic frame in three
     # was skipped. Level_NoStopCnt ($565) advances once per logic frame; a longer stall is a pause or event.
@@ -241,8 +241,8 @@ def main():
         if runs and frame == runs[-1][-1] + 1: runs[-1].append(frame)
         else: runs.append([frame])
     slowdown = sum(len(run) for run in runs if len(run) < 4)
-    assert slowdown <= 10, f"El cooperativo se ralentiza: {slowdown} fotogramas sin lógica"
-    print(f"Cooperativo sin ralentización con líneas extra: {slowdown} fotogramas sin lógica en 800.", flush=True)
+    assert slowdown <= 10, f"Co-op slows down: {slowdown} frames without logic"
+    print(f"Co-op without slowdown with extra scanlines: {slowdown} frames without logic in 800.", flush=True)
 
     # As in Super Mario Bros. Wonder: a ghost the lead touches, a bubble back to the lead, shared dangers.
     def coop_states(name, text, frames, checkpoints, pokes="", state=initial):
@@ -251,40 +251,40 @@ def main():
         return {frame: coop_state(out / f"{name}-{frame}.cycstate") for frame in checkpoints}
     revive = coop_states("coop-ghost", "450 1:RIGHT\n450 2:NONE\n580 2:RIGHT\n604 2:RIGHT+A\n630 2:RIGHT\n680 2:NONE\n",
                          760, (600, 740))
-    assert revive[600]["ghost"] and revive[600]["partner_is_p1"], "El jugador 1 no quedó como fantasma"
-    assert revive[740]["present"] and not revive[740]["ghost"] and not revive[740]["bubble"], "Tocar al fantasma no lo revive"
+    assert revive[600]["ghost"] and revive[600]["partner_is_p1"], "Player 1 did not become a ghost"
+    assert revive[740]["present"] and not revive[740]["ghost"] and not revive[740]["bubble"], "Touching the ghost does not revive it"
     behind = coop_states("coop-bubble", "450 1:RIGHT+B\n480 1:RIGHT+B+A\n505 1:RIGHT+B\n560 1:RIGHT+B+A\n"
                          "580 1:RIGHT+B\n640 1:NONE\n450 2:NONE\n", 760, (620, 740), pokes="450 HOLD 0553 FF\n")
-    assert behind[620]["bubble"] and not behind[620]["partner_is_p1"], "El compañero rezagado no va en burbuja"
-    assert behind[740]["present"] and not behind[740]["bubble"], "La burbuja no llega al líder"
+    assert behind[620]["bubble"] and not behind[620]["partner_is_p1"], "The partner left behind is not in a bubble"
+    assert behind[740]["present"] and not behind[740]["bubble"], "The bubble does not reach the leader"
     shot = coop_states("coop-fireball", "450 1:NONE\n450 2:RIGHT\n530 2:RIGHT+A\n544 2:RIGHT\n640 2:NONE\n",
                        900, (840, 899), pokes="450 HOLD 0553 FF\n")
-    assert not shot[840]["ghost"] and shot[899]["ghost"] and not shot[899]["partner_is_p1"], "El fuego de la piraña no alcanza al compañero"
-    print("Cooperativo como en Wonder: fantasma revivido al tocarlo, burbuja de vuelta y fuego enemigo para ambos.", flush=True)
+    assert not shot[840]["ghost"] and shot[899]["ghost"] and not shot[899]["partner_is_p1"], "The piranha's fire does not hit the partner"
+    print("Wonder-style co-op: ghost revived by touch, bubble back, and enemy fire hits both.", flush=True)
 
     # The partner, small, hits a ? block made a flower block, with the Goombas removed: the block
     # bounces, and a mushroom comes out for each player, each taking its own.
     frames = fixture("coop-block", "450 POKE 616C 60\n450 POKE 0663 00\n450 POKE 0665 00\n"
                      "450 2:RIGHT\n560 2:RIGHT+A\n580 2:NONE\n", frames=800,
                      extra=("--coop", "--save-state", f"799:{out / 'coop-block.cycstate'}"))
-    assert frames[-1][2][0x16c] == 0x5f, "El bloque golpeado por el compañero desapareció"
+    assert frames[-1][2][0x16c] == 0x5f, "The block the partner hit disappeared"
     assert any(sum(ram[0x661 + i] and ram[0x671 + i] == 0x0d for i in range(6)) == 2 for _, ram, _ in frames), \
-        "No salió un hongo para cada jugador"
+        "No mushroom came out for each player"
     assert frames[-1][1][0xed] == 1 and coop_state(out / "coop-block.cycstate")["suit"] == 1, \
-        "Cada jugador no recogió su hongo"
+        "Not every player collected their mushroom"
     # Player 1 is big: the small partner's hit on a leaf block gives a leaf for each, and the partner's
     # own leaf makes it Raccoon straight away. Alone, a small player's flower still only makes it Super.
     frames = fixture("coop-leaf", "450 POKE 616C 61\n450 POKE 00ED 01\n450 POKE 0663 00\n450 POKE 0665 00\n"
                      "450 2:RIGHT\n560 2:RIGHT+A\n580 2:NONE\n", frames=900,
                      extra=("--coop", "--save-state", f"899:{out / 'coop-leaf.cycstate'}"))
     assert any(sum(ram[0x661 + i] and ram[0x671 + i] == 0x1e for i in range(6)) == 2 for _, ram, _ in frames), \
-        "No salió una hoja para cada jugador"
-    assert coop_state(out / "coop-leaf.cycstate")["suit"] == 3, "El compañero pequeño no pasó a mapache con su hoja"
+        "No leaf came out for each player"
+    assert coop_state(out / "coop-leaf.cycstate")["suit"] == 3, "The small partner did not turn raccoon with their leaf"
     flower = ("450 POKE 0661-0668 00\n450 2:RIGHT\n480 2:NONE\n480 POKE 0671 19\n480 POKE 0659 FF\n480 POKE 0076 00\n"
               "480 POKE 0091 18\n480 POKE 0088 00\n480 POKE 00A3 80\n480 POKE 0661 02\n")
     for name, extra, suit in (("coop-flower", ("--coop",), 2), ("solo-flower", (), 1)):
         suits = {ram[0xed] for _, ram, _ in fixture(name, flower, frames=560, extra=extra)}
-        assert suits == {0, suit}, f"Flor de un jugador pequeño en {name}: trajes {sorted(suits)}"
+        assert suits == {0, suit}, f"Small player's flower in {name}: suits {sorted(suits)}"
     # Player 1 falls at the start while the partner stands near the widened screen's far side:
     # the camera pans to the new lead without skipping the columns SMB3 draws as it scrolls.
     pan = fixture("coop-camera", "450 POKE 0661-0668 00\n450 HOLD 7B10-7B3F 80\n450 1:NONE\n450 2:RIGHT+B\n"
@@ -293,22 +293,22 @@ def main():
     cameras = [ram[0x12] * 256 + ram[0xfd] for _, ram, _ in pan]
     final = pan[-1][1][0x75] * 256 + pan[-1][1][0x90]
     assert max(b - a for a, b in zip(cameras, cameras[1:])) == 4 and final - cameras[-1] == 128, \
-        "La cámara salta o no llega al nuevo líder"
-    print("Cooperativo: el compañero golpea bloques, un power-up para cada uno, flor u hoja si alguno es grande, "
-          "y la cámara viaja al nuevo líder.", flush=True)
+        "The camera jumps or does not reach the new leader"
+    print("Co-op: the partner hits blocks, one power-up each, flower or leaf if either is big, "
+          "and the camera travels to the new leader.", flush=True)
 
     # Player 1 runs off from the Raccoon partner of coop-leaf: the screen's edge does not crush it, so the bubble brings
     # it back in its suit. Player 1 then flies up: the partner left below the screen floats back too, without dying.
     dragged = coop_states("coop-dragged", "900 POKE 0075 01\n900 POKE 0090 A0\n900 POKE 0087 01\n900 POKE 00A2 40\n"
                           "900 POKE 0012 01\n900 POKE 00FD 28\n900 HOLD 0553 FF\n905 1:RIGHT+B\n1100 1:NONE\n", 1100,
                           (1000, 1099), state=out / "coop-leaf.cycstate")
-    assert dragged[1000]["bubble"] and dragged[1099]["present"] and not dragged[1099]["bubble"], "El rezagado no volvió en burbuja"
-    assert dragged[1000]["suit"] == dragged[1099]["suit"] == 3, "El compañero arrastrado perdió su traje"
+    assert dragged[1000]["bubble"] and dragged[1099]["present"] and not dragged[1099]["bubble"], "The player left behind did not return in a bubble"
+    assert dragged[1000]["suit"] == dragged[1099]["suit"] == 3, "The dragged partner lost their suit"
     flight = "450 POKE 00ED 03\n450 HOLD 056E FF\n450 HOLD 0553 FF\n450 2:NONE\n" + "".join(
         f"{frame} 1:A\n{frame + 4} 1:NONE\n" for frame in range(452, 560, 8))
     left_below = coop_states("coop-below", flight, 560, range(500, 560, 4))
     assert any(state["bubble"] for state in left_below.values()) and not any(state["ghost"] for state in left_below.values()), \
-        "El compañero bajo la pantalla murió en vez de ir en burbuja"
+        "The partner below the screen died instead of floating back in a bubble"
     # A log moves under player 1, and the partner's bubble pops on it: the log carries both, as PlayerPlatform_Collide
     # now runs for each player. Before, it took turns with the nearer one and both fell.
     log = ("450 POKE 0661-0668 00\n450 HOLD 7B10-7B3F 80\n450 POKE 0671 37\n450 POKE 0659 FF\n450 POKE 0076 01\n"
@@ -316,23 +316,23 @@ def main():
            "451 POKE 0087 01\n451 POKE 00A2 11\n451 POKE 00CF 00\n451 POKE 0012 01\n451 POKE 00FD 10\n")
     riders = coop_states("coop-log", log, 700, (520, 600, 699))
     frames = list(captures(out / "coop-log.bin"))
-    assert all(ram[0x87] * 256 + ram[0xa2] == 0x110 for frame, ram, _ in frames if frame > 455), "El tronco dejó caer al jugador 1"
+    assert all(ram[0x87] * 256 + ram[0xa2] == 0x110 for frame, ram, _ in frames if frame > 455), "The log dropped player 1"
     assert all(state["present"] and not state["bubble"] and state["y"] == 0x110 for state in riders.values()), \
-        "El tronco no lleva al compañero"
+        "The log does not carry the partner"
     # The ROM counts down Player_TailAttack and Player_PMeterCnt for the player in RAM: the partner's own count down
     # too, so a Raccoon partner's tail attack ends and its power meter fills as it runs.
     counted = coop_states("coop-counters", "900 2:LEFT+B\n902 2:LEFT\n910 2:LEFT+B\n980 2:NONE\n", 980, (903, 975),
                           state=out / "coop-leaf.cycstate")
-    assert counted[903]["tail_attack"] and not counted[975]["tail_attack"], "El coletazo del compañero no termina"
-    assert counted[975]["power"] > 1, "El medidor P del compañero no se llena"
+    assert counted[903]["tail_attack"] and not counted[975]["tail_attack"], "The partner's tail attack does not end"
+    assert counted[975]["power"] > 1, "The partner's P-meter does not fill"
     # A Leaf used from the map's inventory powers up both players.
     item = out / "coop-map-item.txt"
     item.write_text("12 START\n13 NONE\n68 START\n69 NONE\n340 POKE 7D80 03\n360 B\n361 NONE\n420 A\n421 NONE\n",
                     encoding="ascii")
     run("coop-map-item", "--coop", "--frames", 520, "--input", item, "--save-state", f"519:{out / 'coop-map-item.cycstate'}")
-    assert coop_state(out / "coop-map-item.cycstate")["suit"] == 3, "La hoja del inventario no llegó al jugador 2"
-    print("Cooperativo: el compañero arrastrado por la pantalla vuelve en burbuja con su traje, un tronco lleva a los dos "
-          "y un objeto del mapa es para ambos.", flush=True)
+    assert coop_state(out / "coop-map-item.cycstate")["suit"] == 3, "The inventory leaf did not reach player 2"
+    print("Co-op: the partner dragged by the screen returns in a bubble with their suit, a log carries both "
+          "and a map item is for both.", flush=True)
 
     for number, map_y, tileset in ((3, 0x20, 1), (4, 0x40, 4)):
         controls = out / f"level-{number}.txt"
@@ -353,8 +353,8 @@ def main():
         "450 HOLD 00A2 00\n450 POKE 00BD 28\n450 HOLD 0553 FF\n450 RIGHT+B\n",
         frames=480, state=out / "level-4.cycstate")
     assert auto[-1][1][0x75] * 256 + auto[-1][1][0x90] > 300
-    assert all(ram[0xbd] == 40 and not ram[0xf1] for _, ram, _ in auto), "Barrera NES en el autoscroll"
-    print("1-3 y 1-4: nativo/interprete coinciden; autoscroll supera el antiguo limite sin frenar.", flush=True)
+    assert all(ram[0xbd] == 40 and not ram[0xf1] for _, ram, _ in auto), "NES barrier in the autoscroll"
+    print("1-3 and 1-4: native and interpreter match; autoscroll passes the old limit without stopping.", flush=True)
     report = dict(result="passed", actor_counts=counts, enemy_projectiles_cross_native_edge=True,
                   native_interpreter_match=True, save_load_continuation=True, collision_distance_guard=True,
                   cannons=2, player_projectiles_cross_native_edge=True, chest_flags_preserved=True,

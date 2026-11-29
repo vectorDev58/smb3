@@ -13,7 +13,7 @@ def write_hook_table(config, destination):
     for hook in hooks:
         signature = bytes.fromhex(hook["bytes"])
         if not 1 <= len(signature) <= 16:
-            raise ValueError(f"Firma de banco no válida: {hook['id']}")
+            raise ValueError(f"Invalid bank signature: {hook['id']}")
         lines.append(f"    {{ {json.dumps(hook['id'])}, 0x{hook['addr']:04x}, "
                      f"{len(signature)}, 0x{zlib.crc32(signature):08x}u }},")
     lines.extend(["};", f"const uint32_t cyc_native_hook_site_count = {len(hooks)}u;"])

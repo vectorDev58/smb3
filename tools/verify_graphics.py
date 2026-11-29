@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pruebas locales de presentacion; requieren ROM y una compilacion, no Pillow."""
+"""Local presentation checks; they need the ROM and a build, not Pillow."""
 import hashlib
 import json
 from pathlib import Path
@@ -65,7 +65,7 @@ def main():
                                 cwd=program.parent, capture_output=True, timeout=120)
         (out / (name + ".log")).write_bytes(result.stdout + result.stderr)
         if result.returncode:
-            raise RuntimeError(f"Fallo en {name}; consulta {out / (name + '.log')}")
+            raise RuntimeError(f"{name} failed; see {out / (name + '.log')}")
 
     def size(path):
         data = path.read_bytes()
@@ -81,7 +81,7 @@ def main():
         "--hash-out", out / "native-remastered.hash", "--graphics", "remastered"])
     run("native-classic", ["--frames", 450, "--input", route, "--aspect", "native",
         "--hash-out", out / "native-classic.hash", "--graphics", "classic"])
-    assert (out / "native-remastered.hash").read_bytes() == (out / "native-classic.hash").read_bytes(), "El modo nativo altero la simulacion"
+    assert (out / "native-remastered.hash").read_bytes() == (out / "native-classic.hash").read_bytes(), "Native mode changed the simulation"
     baseline = None
     pictures = []
     for character in characters:
@@ -91,13 +91,13 @@ def main():
                         "--screenshot", out / f"{character}-native.png", "--present-out", out / f"{character}.png"])
         current = (out / f"{character}.hash").read_bytes()
         if baseline is None: baseline = current
-        assert current == baseline, f"Estado alterado por {character}"
-        assert (out / f"{character}.wav").read_bytes() == (out / "mario.wav").read_bytes(), "Audio alterado por el personaje"
-        assert (out / f"{character}-native.png").read_bytes() == (out / "mario-native.png").read_bytes(), "PPU alterada por el personaje"
+        assert current == baseline, f"{character} changed the state"
+        assert (out / f"{character}.wav").read_bytes() == (out / "mario.wav").read_bytes(), "The character changed the audio"
+        assert (out / f"{character}-native.png").read_bytes() == (out / "mario-native.png").read_bytes(), "The character changed the PPU output"
         assert size(out / f"{character}.png") == (426, 240)
         pictures.append(hashlib.sha256((out / f"{character}.png").read_bytes()).hexdigest())
-    assert len(set(pictures)) == len(characters), "Cada personaje debe verse distinto"
-    print(f"{len(characters)} personajes: misma simulación panorámica, vídeo NES y audio.", flush=True)
+    assert len(set(pictures)) == len(characters), "Each character must look different"
+    print(f"{len(characters)} characters: same widescreen simulation, NES video and audio.", flush=True)
 
     map_route = out / "map.txt"
     map_route.write_text("12 START\n13 NONE\n68 START\n69 NONE\n", encoding="ascii")
@@ -112,10 +112,10 @@ def main():
             "--hash-out", out / f"{name}.hash", "--wav-out", out / f"{name}.wav",
             "--screenshot", out / f"{name}-native.png", "--present-out", out / f"{name}.png"])
         for suffix in (".hash", ".wav", "-native.png"):
-            assert (out / f"{name}{suffix}").read_bytes() == (out / f"map-classic{suffix}").read_bytes(), "El personaje altero el mapa original"
+            assert (out / f"{name}{suffix}").read_bytes() == (out / f"map-classic{suffix}").read_bytes(), "The character changed the original map"
         assert size(out / f"{name}.png") == (426, 240)
         pictures.append(hashlib.sha256((out / f"{name}.png").read_bytes()).hexdigest())
-    assert len(set(pictures)) == len(characters), "El mapa debe mostrar el personaje elegido"
+    assert len(set(pictures)) == len(characters), "The map must show the chosen character"
     inventory_route = out / "inventory.txt"
     inventory_route.write_text("450 B\n451 NONE\n500 B\n501 NONE\n", encoding="ascii")
     for name, frames, opened in (("inventory-open", 490, True), ("inventory-closed", 540, False)):
@@ -123,9 +123,9 @@ def main():
         run(name, ["--load-state", map_state, "--input", inventory_route, "--frames", frames,
             "--character", characters[-1], "--frame-log", memory, "--frame-log-frames", f"{frames-1}:{frames-1}",
             "--present-out", out / f"{name}.png"])
-        assert bool(cpu_ram_from_log(memory)[0x5f2]) == opened, "El inventario no cambio de estado"
+        assert bool(cpu_ram_from_log(memory)[0x5f2]) == opened, "The inventory did not toggle"
         assert size(out / f"{name}.png") == (426, 240)
-    print(f"Mapa: {len(characters)} apariencias e inventario con el botón B.", flush=True)
+    print(f"Map: {len(characters)} looks and the inventory on the B button.", flush=True)
 
     for suit in range(7):
         controls = out / f"suit-{suit}.txt"
@@ -135,11 +135,11 @@ def main():
         memory = out / f"suit-{suit}.bin"
         run(f"suit-{suit}-start", ["--frames", 450, "--input", controls,
             "--save-state", f"449:{suit_state}", "--frame-log", memory, "--frame-log-frames", "449:449"])
-        assert cpu_ram_from_log(memory)[0xed] == suit, "El nivel no recibio el poder del mapa"
+        assert cpu_ram_from_log(memory)[0xed] == suit, "The level did not get the power-up from the map"
         expected_palettes = [(0x16, 0x36, 0x0f), (0x16, 0x36, 0x0f), (0x27, 0x36, 0x16),
                              (0x16, 0x36, 0x0f), (0x2a, 0x36, 0x0f), (0x17, 0x36, 0x0f),
                              (0x30, 0x27, 0x0f)]
-        assert tuple(memory.read_bytes()[65:68]) == expected_palettes[suit], "Paleta de poder incorrecta"
+        assert tuple(memory.read_bytes()[65:68]) == expected_palettes[suit], "Wrong power-up palette"
         reference = None
         for character in characters:
             name = f"suit-{suit}-{character}"
@@ -149,9 +149,9 @@ def main():
             current = (out / f"{name}.hash").read_bytes()
             if reference is None:
                 reference = current
-            assert reference == current, "El personaje altero la transformacion"
+            assert reference == current, "The character changed the transformation"
             assert size(out / f"{name}.png") == (426, 240)
-    print(f"Siete poderes por {len(characters)} personajes (selección asistida).", flush=True)
+    print(f"Seven power-ups for {len(characters)} characters (assisted selection).", flush=True)
 
     leaf_route = out / "leaf-pickup.txt"
     # Put a collectible leaf beside the player in 1-1 and let the ROM handle the pickup.
@@ -167,11 +167,11 @@ def main():
                    "--character", character, "--frame-log", memory, "--frame-log-frames", "462:462",
                    "--present-out", out / f"{name}.png"])
         ram = cpu_ram_from_log(memory)
-        assert ram[0x554] and ram[0xed] == 3, "La hoja no activó la transformación nativa"
+        assert ram[0x554] and ram[0xed] == 3, "The leaf did not trigger the native transformation"
         # The playfield must match Mario's; the status bar shows each character's own badge.
         assert png_rows(out / f"{name}.png")[:192] == png_rows(out / "leaf-poof-mario.png")[:192], \
-            f"El sprite de {character} tapó el humo de transformación"
-    print(f"Humo de transformación visible para los {len(characters)} personajes.", flush=True)
+            f"{character}'s sprite covered the transformation smoke"
+    print(f"Transformation smoke visible for all {len(characters)} characters.", flush=True)
 
     flight_route = out / "flight.txt"
     flight_inputs = ["450 POKE 03DD 7F", "450 POKE 056E FF"]
@@ -193,15 +193,15 @@ def main():
             if ram[0xed] == suit and ram[0xd8] and not ram[0x575]:
                 assert ram[0xbd] == 0, "El vuelo vertical requiere velocidad horizontal cero"
                 (flown if ram[0x56e] else fluttered).add(ram[0xee])
-        assert {0x36, 0x37, 0x38} <= flown, "Faltan cuadros de vuelo del traje"
-        assert {0x08, 0x09, 0x0a} <= fluttered, "Faltan cuadros de planeo del traje"
+        assert {0x36, 0x37, 0x38} <= flown, "The suit is missing flight frames"
+        assert {0x08, 0x09, 0x0a} <= fluttered, "The suit is missing flutter frames"
         for character in characters[1:]:
             name = f"flight-{suit}-{character}"
             digest = out / f"{name}.hash"
             run(name, options + ["--character", character, "--hash-out", digest,
                 "--present-out", out / f"{name}.png", "--present-every", 14])
-            assert digest.read_bytes() == baseline.read_bytes(), "El aspecto cambió el vuelo"
-    print("Mapache y Tanooki: tres cuadros de vuelo vertical y tres de planeo por traje.", flush=True)
+            assert digest.read_bytes() == baseline.read_bytes(), "The look changed the flight"
+    print("Raccoon and Tanooki: three upward flight frames and three flutter frames per suit.", flush=True)
 
     throw_route = out / "air-throw.txt"
     throw_route.write_text("450 A\n454 NONE\n455 B\n456 NONE\n", encoding="ascii")
@@ -212,14 +212,14 @@ def main():
         run(f"air-throw-{suit}-mario", options + ["--hash-out", baseline,
             "--frame-log", trace, "--frame-log-frames", "450:468"])
         frames = {ram[0xee] for _, ram, _ in captures(trace) if ram[0xed] == suit and ram[0xd8] and ram[0x513]}
-        assert {0x34, 0x35, 0x36} <= frames, "Faltan cuadros de lanzamiento en el aire"
+        assert {0x34, 0x35, 0x36} <= frames, "Air throw frames are missing"
         for character in characters[1:]:
             name = f"air-throw-{suit}-{character}"
             digest = out / f"{name}.hash"
             run(name, options + ["--character", character, "--hash-out", digest,
                 "--present-out", out / f"{name}.png", "--present-every", 2])
-            assert digest.read_bytes() == baseline.read_bytes(), "El aspecto cambió el lanzamiento"
-    print("Fuego y Martillo: lanzamiento en el aire con los cuadros y tiempos nativos.", flush=True)
+            assert digest.read_bytes() == baseline.read_bytes(), "The look changed the throw"
+    print("Fire and Hammer: air throw with the native frames and timing.", flush=True)
 
     for aspect, expected in (("native", (256, 240)), ("16:9", (426, 240)), ("fit", (560, 240))):
         name = "aspect-" + aspect.replace(":", "-")
@@ -248,13 +248,13 @@ def main():
             font.write_bytes(b"font")
             installed = subprocess.run([str(isolated_binary), str(rom), "--install-assets", str(shared)],
                                        capture_output=True, timeout=60)
-            assert installed.returncode == 0 and (Path(temporary) / "assets/CREDITOS.md").is_file(), "No se instaló el ZIP"
-            assert font.read_bytes() == b"font", "Instalar el ZIP borró las fuentes de assets/"
-            assert not (Path(temporary) / "assets/Sprites/Controls/Hints.png").exists(), "El ZIP lleva los iconos de Vryell"
+            assert installed.returncode == 0 and (Path(temporary) / "assets/CREDITS.md").is_file(), "The ZIP was not installed"
+            assert font.read_bytes() == b"font", "Installing the ZIP deleted the fonts in assets/"
+            assert not (Path(temporary) / "assets/Sprites/Controls/Hints.png").exists(), "The ZIP contains Vryell's icons"
             run("zip-toadette", ["--frames", 450, "--input", route, "--character", "toadette", "--graphics", "remastered",
                                  "--aspect", "16:9", "--present-out", out / "zip-toadette.png"], isolated_binary)
-            assert (out / "zip-toadette.png").read_bytes() == (out / "toadette.png").read_bytes(), "El ZIP no da el mismo arte"
-            print("ZIP de arte: se instala junto al ejecutable y da la misma imagen.", flush=True)
+            assert (out / "zip-toadette.png").read_bytes() == (out / "toadette.png").read_bytes(), "The ZIP does not give the same art"
+            print("Art ZIP: it installs beside the executable and gives the same picture.", flush=True)
     result = {"result": "passed", "characters": len(characters), "map_characters": len(characters),
               "map_inventory_toggle": True, "power_state_screens": 7 * len(characters),
               "leaf_poof_characters": len(characters),
@@ -265,7 +265,7 @@ def main():
               "complete_campaign_playthrough": False,
               "executable_sha256": hashlib.sha256(binary.read_bytes()).hexdigest()}
     report.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-    print(f"Presentacion y ejecucion sin arte externo comprobadas: {report}")
+    print(f"Presentation and play without external art checked: {report}")
 
 
 if __name__ == "__main__":

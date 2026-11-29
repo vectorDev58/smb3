@@ -18,6 +18,6 @@ bool smb3_valid_rom(const uint8_t *image, size_t size) {
 
 bool smb3_load_ines(const uint8_t *image, size_t size) {
     if (smb3_valid_rom(image, size)) return cyc_load_ines(image, size);
-    fprintf(stderr, "La ROM no coincide con Super Mario Bros. 3 (USA), PRG0. ROM does not match.\n");
+    fprintf(stderr, "The ROM does not match Super Mario Bros. 3 (USA), PRG0.\n");
     return false;
 }

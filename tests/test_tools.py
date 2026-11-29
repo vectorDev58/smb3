@@ -38,10 +38,10 @@ class RomImportTests(unittest.TestCase):
         source, destination = self.root / "wrong.nes", self.root / "baserom.nes"
         source.write_bytes(self.data[:-1] + b"x")
         destination.write_bytes(b"preserve")
-        with self.assertRaisesRegex(ValueError, "no compatible"):
-            smb3.import_rom(source, destination)
         with self.assertRaisesRegex(ValueError, "Unsupported ROM"):
-            smb3.import_rom(source, destination, spanish=False)
+            smb3.import_rom(source, destination)
+        with self.assertRaisesRegex(ValueError, "no compatible"):
+            smb3.import_rom(source, destination, spanish=True)
         self.assertEqual(destination.read_bytes(), b"preserve")
 
     def test_reject_multiple_roms(self):
@@ -49,14 +49,14 @@ class RomImportTests(unittest.TestCase):
         with zipfile.ZipFile(source, "w") as archive:
             archive.writestr("first.nes", self.data)
             archive.writestr("second.nes", self.data)
-        with self.assertRaisesRegex(ValueError, "exactamente una"):
+        with self.assertRaisesRegex(ValueError, "exactly one"):
             smb3.read_rom(source)
 
     def test_reject_wrong_size_before_reading_archive_entry(self):
         source = self.root / "oversize.zip"
         with zipfile.ZipFile(source, "w", compression=zipfile.ZIP_DEFLATED) as archive:
             archive.writestr("game.nes", self.data + b"x")
-        with self.assertRaisesRegex(ValueError, "tamano"):
+        with self.assertRaisesRegex(ValueError, "unexpected size"):
             smb3.read_rom(source)
 
     def test_original_file_stays_intact(self):
@@ -142,7 +142,7 @@ class SourcePackageTests(unittest.TestCase):
             path = Path(directory) / "tests/accidental.NES"
             path.parent.mkdir()
             path.touch()
-            with self.assertRaisesRegex(ValueError, "Archivo privado"):
+            with self.assertRaisesRegex(ValueError, "Private file"):
                 list(smb3.source_files())
 
     def test_packaging_rejects_both_image_files_and_encoded_sprite_tables(self):
@@ -152,7 +152,7 @@ class SourcePackageTests(unittest.TestCase):
             for name in ("sprite.png", "character_art.h"):
                 path = root / "src" / name
                 path.touch()
-                with self.assertRaisesRegex(ValueError, "Archivo privado o recurso gráfico"):
+                with self.assertRaisesRegex(ValueError, "Private file or graphics asset"):
                     list(smb3.source_files())
                 path.unlink()
 
@@ -194,7 +194,7 @@ class PreparedAssetsTests(unittest.TestCase):
         self.assertTrue((assets / "Sprites/Blocks/Brick.png").exists())
         self.assertEqual((assets / "Sprites/Players/Toad/Campaign.png").read_text(), "art\n")
         self.assertTrue((assets / "credits/A/pack_info.json").exists())
-        self.assertIn("CC BY-NC-ND", (assets / "CREDITOS.md").read_text(encoding="utf-8"))
+        self.assertIn("CC BY-NC-ND", (assets / "CREDITS.md").read_text(encoding="utf-8"))
         installed = self.binary.parent / "assets"
         self.assertTrue((installed / "Sprites/Players/Toad/Campaign.png").exists())
         self.assertTrue((installed / "fonts/ui.ttf").exists())
@@ -202,7 +202,7 @@ class PreparedAssetsTests(unittest.TestCase):
         with zipfile.ZipFile(self.root / "dist/smb3-pc-assets.zip") as archive:
             names = set(archive.namelist())
         self.assertIn("Sprites/Players/Toad/Campaign.png", names)
-        self.assertIn("CREDITOS.md", names)
+        self.assertIn("CREDITS.md", names)
         self.assertIn("credits/A/pack_info.json", names)
         self.assertTrue((assets / "Sprites/Controls/Hints.png").exists())  # Kept in the player's own copy only.
         self.assertNotIn("Sprites/Controls/Hints.png", names)
@@ -263,7 +263,7 @@ class ReplayTests(unittest.TestCase):
     def test_negative_offset_can_only_remove_neutral_frames(self):
         text = self.HEADER + "|0|........|||\n|0|.......A|||\n"
         self.assertEqual(replay.convert_fm2(text, -1)[0], "0 1:A\n")
-        with self.assertRaisesRegex(ValueError, "elimina entradas"):
+        with self.assertRaisesRegex(ValueError, "drops inputs"):
             replay.convert_fm2(text, -2)
 
     def test_unsupported_movies_are_rejected(self):
