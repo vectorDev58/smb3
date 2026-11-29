@@ -67,10 +67,13 @@ jobs:
           import os
           from pathlib import Path
 
-          expected = {os.environ["EXECUTABLE"], "config.ini", "README.md", "LICENSE", "THIRD_PARTY.md", "licenses"}
+          diagnostics = "diagnostics.cmd" if os.environ["EXECUTABLE"].endswith(".exe") else "diagnostics.sh"
+          expected = {os.environ["EXECUTABLE"], "config.ini", "README.md", "LICENSE", "THIRD_PARTY.md", "licenses", diagnostics}
           actual = {path.name for path in Path(".").iterdir()}
           if actual != expected:
               raise SystemExit(f"Unexpected package contents: {sorted(actual ^ expected)}")
+          if not os.access(diagnostics, os.X_OK):
+              raise SystemExit(f"{diagnostics} is not executable")
           if os.environ["EXECUTABLE"].endswith(".exe"):
               # src/smb3.rc.in: Windows shows these file properties and antivirus heuristics read them.
               executable = Path(os.environ["EXECUTABLE"]).read_bytes()

@@ -32,6 +32,7 @@ keybinds.ini
 imgui.ini
 cyc_shot_*.png
 diagnostics/
+/smb3-diagnostics.tar.gz
 saves/
 /resource_packs/
 *.webp

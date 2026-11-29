@@ -231,7 +231,7 @@ def assets_zip(source):
 def source_files():
     top_files = {"CMakeLists.txt", "game.toml", "config.default.ini", "dependencies.json",
                  ".gitignore", ".gitattributes", "README.md", "LICENSE", "THIRD_PARTY.md",
-                 "AGENTS.md", "play.sh", "play.cmd"}
+                 "AGENTS.md", "play.sh", "play.cmd", "diagnostics.sh", "diagnostics.cmd"}
     folders = {"tools", "tests", "licenses", ".github", "recomp", "src"}  # docs/ holds private notes
     public_extensions = {".c", ".cpp", ".h", ".in", ".ini", ".json", ".md", ".py", ".toml", ".txt", ".yml"}
     candidates = [ROOT / name for name in top_files if (ROOT / name).exists()]

@@ -162,9 +162,11 @@ if(NOT SMB3_NATIVE_RECOMP AND NOT NESRECOMP_HEADLESS AND NESRECOMP_CYC_RECOMP_UI
         FILES_MATCHING PATTERN "*.txt" PATTERN "*.md")
 
     if(WIN32)
+        install(FILES diagnostics.cmd DESTINATION . COMPONENT SMB3Runtime)
         set(CPACK_GENERATOR "ZIP")
         set(smb3_release_platform windows-x86_64)
     else()
+        install(PROGRAMS diagnostics.sh DESTINATION . COMPONENT SMB3Runtime)
         set(CPACK_GENERATOR "TGZ")
         set(smb3_release_platform linux-x86_64)
     endif()

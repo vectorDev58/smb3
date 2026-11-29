@@ -17,6 +17,12 @@ There is nothing else to install. SDL and the Visual C++ runtime are built into 
 
 Windows Defender or SmartScreen may block `smb3.exe` or report a generic detection such as `Behavior:Win32/DefenseEvasion.A!ml`. These generic detections react to a new executable without a code signature; they are false positives. The GitHub Actions workflow builds each release package from this source. Download it only from **Releases**. In PowerShell, `Get-FileHash smb3-pc-windows-x86_64.zip` must print the SHA-256 that the release page shows next to the file. If it matches, restore the game from **Windows Security → Virus & threat protection → Protection history**.
 
+### If the game runs slowly
+
+The standard build emulates the NES in software and needs about 10 ms of CPU time per frame on a laptop Ryzen 5 5500U, out of 16.7 ms. If the game runs in slow motion or stutters on a laptop, plug in the charger, choose **Best performance** in **Settings → System → Power & battery → Power mode** on Windows (or the performance power profile on Linux), and close other heavy programs. On our test laptop one Windows session ran at about 35 fps; later sessions on the charger skipped fewer than 1 picture in 100, in both Balanced and Best performance.
+
+To report slowness, open `diagnostics.cmd` on Windows or run `./diagnostics.sh` on Linux from the game folder. It starts the game: play for a minute or two, including the part that feels slow, and close it. Attach the archive it leaves in the folder, `smb3-diagnostics.zip` or `smb3-diagnostics.tar.gz`, to your issue. It holds the time each frame took, your OS, CPU, graphics card and driver, refresh rate, power plan and mode, battery state, and display settings. No ROM, save, or file path goes into it.
+
 ### Co-op: two players at once
 
 SMB3's own 2-player mode takes turns, and only the battle mini-game is simultaneous. Choose **Co-op** in character selection to play every level together, then choose player 2's character: any of the four except player 1's, Toad and Toadette included when the art ZIP or the resource packs are installed. Each character keeps their own art, poses, and suit colors. Player 1 gets the first controller and player 2 the second. With only one controller and player 1 on **Keyboard + controller**, player 1 plays on the keyboard and player 2 on that controller. To change who plays on what, see **Settings → Controls** below.
@@ -143,7 +149,7 @@ Place the resource packs in `resource_packs/` beside the built executable, `buil
 
 Bug reports, playtesting, translations, performance measurements, and pull requests all help. One reproducible issue in an untested level or mode is a useful contribution.
 
-When reporting a bug, include the version or commit, OS, character, world and stage, window size or aspect mode, and steps to reproduce it. A short input sequence or a log can help. Keep your ROM, extracted game data, and save files local.
+When reporting a bug, include the version or commit, OS, character, world and stage, window size or aspect mode, and steps to reproduce it. A short input sequence or a log can help. For slowness, attach the archive from `diagnostics.cmd` or `diagnostics.sh` (see **If the game runs slowly**). Keep your ROM, extracted game data, and save files local.
 
 Before opening a pull request, run the tests from the repository root. Use the appropriate Python command for your platform.
 
