@@ -40,6 +40,7 @@
 #include <SDL.h>
 #endif
 #ifdef CYC_WITH_RECOMP_UI
+#include "campaign.h"
 #include "imgui.h"
 #include "recomp_runtime_ui.h"
 #include "cyc_state.h"
@@ -138,11 +139,22 @@ smb3::PracticeLevels practice_levels;
 PracticeState practice_boot, practice_campaign;
 smb3::FrontendFlow campaign_frontend;
 const smb3::PracticeLevel *practice_target = nullptr;
+std::optional<smb3::CampaignProgress> pending_campaign;
 int practice_warp_power = 0, practice_warp_suit = 0, practice_warp_lives = -1;
 const char *practice_error = "";
 
 int practice_start_world(uint16_t) {
     if (practice_target) cyc_mod_poke(0x727, practice_target->world); // World_Num
+    if (pending_campaign) cyc_mod_poke(0x727, pending_campaign->world);
+    return 0;
+}
+
+int campaign_restore_map(uint16_t) {
+    // Map_Init has run and the game has cleared the completion bits. The ROM draws the map next.
+    if (pending_campaign) {
+        smb3::restore_campaign_progress(*pending_campaign);
+        pending_campaign.reset();
+    }
     return 0;
 }
 
@@ -261,6 +273,7 @@ void state_loaded(void *) {
     frontend.loaded();
 #ifdef CYC_WITH_RECOMP_UI
     practice_target = nullptr;
+    pending_campaign.reset();
 #endif
     snapshot_valid = false;
     smb3::extra_sprites = {};
@@ -2123,6 +2136,7 @@ void power_on(void *) {
     smb3::coop.pass = smb3::CoopPass::Idle;
     smb3::coop.swapped = 0;
 #ifdef CYC_WITH_RECOMP_UI
+    pending_campaign.reset();
     practice_target = nullptr;
     practice_levels = smb3::practice_levels(rom);
     for (const auto &levels : practice_levels)
@@ -2340,9 +2354,15 @@ int campaign_save_world = -1; // 0-based world of the saved campaign, or -1 when
 int campaign_save_players = 1, map_frames = 0;
 
 std::filesystem::path campaign_save_path() { return game_directory / "saves" / "campaign.cycstate"; }
+std::filesystem::path campaign_progress_path() { return campaign_save_path().replace_extension(".progress"); }
 
 void read_campaign_save_info() {
     campaign_save_world = -1;
+    if (const auto progress = smb3::read_campaign_progress(campaign_progress_path())) {
+        campaign_save_world = progress->world;
+        campaign_save_players = progress->players;
+        return;
+    }
     std::ifstream info(campaign_save_path().replace_extension(".ini"));
     std::string line;
     int world = -1, players = 1;
@@ -2357,46 +2377,52 @@ void read_campaign_save_info() {
     }
 }
 
-bool write_file(const std::filesystem::path &path, const void *data, size_t size) {
-    std::error_code error;
-    std::filesystem::create_directories(path.parent_path(), error);
-    auto temporary = path;
-    temporary += ".tmp";
-    {
-        std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
-        if (!file.write(static_cast<const char *>(data), static_cast<std::streamsize>(size))) return false;
-    }
-    std::filesystem::rename(temporary, path, error);
-    return !error;
-}
-
 void autosave_campaign() {
     const bool on_map = frontend.started && practice_on_map() && !practice_campaign.data && !practice_target;
     if (!on_map || !cyc_host_saves_enabled() || game_directory.empty()) { map_frames = 0; return; }
     if (++map_frames != 45) return; // Once per visit, after the map has settled.
-    PracticeState state;
-    if (!state.capture()) return;
-    const int world = cyc_cpu_ram()[0x727] & 7; // World_Num
+    const int world = cyc_cpu_ram()[0x727]; // Keep the last checkpoint while visiting the Warp Zone.
+    if (world > 7) return;
     const int players = smb3::coop.enabled ? 3 : frontend.players;
+    PracticeState state;
+    state.capture();
+    const auto progress = smb3::capture_campaign_progress(players, state.data.get(), state.size);
+    if (!smb3::write_campaign_file(campaign_progress_path(), &progress, sizeof progress)) {
+        std::fprintf(stderr, "SMB3 Remastered: could not write campaign progress\n");
+        return;
+    }
+    campaign_save_world = world;
+    campaign_save_players = players;
+    if (!state.data) return;
     const std::string info = "World=" + std::to_string(world) + "\nPlayers=" + std::to_string(players) + "\n";
-    if (write_file(campaign_save_path(), state.data.get(), state.size) &&
-        write_file(campaign_save_path().replace_extension(".ini"), info.data(), info.size())) {
-        campaign_save_world = world;
-        campaign_save_players = players;
-    } else std::fprintf(stderr, "SMB3 Remastered: could not save the campaign to %s\n", campaign_save_path().string().c_str());
+    if (!smb3::write_campaign_file(campaign_save_path(), state.data.get(), state.size) ||
+        !smb3::write_campaign_file(campaign_save_path().replace_extension(".ini"), info.data(), info.size()))
+        std::fprintf(stderr, "SMB3 Remastered: could not write the exact campaign checkpoint\n");
 }
 
 bool load_campaign_save() {
+    const auto progress = smb3::read_campaign_progress(campaign_progress_path());
     const auto data = read_file(campaign_save_path(), 64 * 1024 * 1024);
     char error[256]{};
-    if (data.empty() || !smb3_ui_restore(data.data(), data.size(), error, sizeof error)) {
+    const bool matching = !data.empty() &&
+        (!progress || smb3::campaign_checkpoint_matches(*progress, data.data(), data.size()));
+    const bool exact = matching && smb3_ui_restore(data.data(), data.size(), error, sizeof error);
+    if (!exact && (!progress || !practice_boot.restore())) {
         std::fprintf(stderr, "SMB3 Remastered: %s\n", *error ? error : "campaign save unavailable");
         return false;
     }
     practice_campaign.data.reset();
     cyc_state_ui_reset();
-    smb3::coop.enabled = 0; // Player 2 joins again with Select (smb3_coop_join).
-    frontend.players = campaign_save_players == 3 ? 1 : campaign_save_players;
+    const int players = progress ? progress->players : campaign_save_players;
+    frontend.players = players == 3 ? 1 : players;
+    if (exact) smb3::coop.enabled = 0; // Player 2 joins again with Select (smb3_coop_join).
+    else {
+        smb3::coop = {};
+        pending_campaign = progress;
+        frontend.started = false;
+        frontend.play();
+        std::fprintf(stderr, "SMB3 Remastered: restored portable campaign progress\n");
+    }
     return true;
 }
 

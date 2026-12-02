@@ -123,6 +123,13 @@ addr = 0x8732
 bytes = "AC 29 07 C0 0D D0 06 A5 8B C9 03 F0 10"
 
 [[mod_function_hook]]
+id = "smb3.campaign-map"
+callback = "campaign_restore_map"
+requires_ui = true
+addr = 0x84D7
+bytes = "20 7D FD 20 90 FD 20 A2 FD A9 2B 8D"
+
+[[mod_function_hook]]
 id = "smb3.coop-player"
 callback = "coop_player_hook"
 addr = 0xA3CA

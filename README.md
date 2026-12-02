@@ -50,7 +50,7 @@ Two players and the enemies a wide view keeps active can need more CPU time than
 4. Choose **Play**. Use left and right to pick a character and up and down to select **1 Player** or **2 Players**. Confirm with Enter or A.
 5. Move around the world map and enter a stage with Z or A.
 
-The original game has no save, so the remaster saves your campaign each time you reach the world map. Choose **Continue** on the title screen to resume from there after closing the game, or **New game** to start over. **Title screen** in the pause menu keeps the current session; **Continue** returns to it. The save lives in `saves/campaign.cycstate` beside the executable.
+The original game has no save, so the remaster saves your campaign each time you reach the world map. Choose **Continue** on the title screen to resume from there after closing the game, or **New game** to start over. **Title screen** in the pause menu keeps the current session; **Continue** returns to it. Keep the `saves/` folder when updating. If `campaign.cycstate` cannot be loaded, `campaign.progress` resumes at the entrance to your saved world with its cleared stages and both players' lives, suits, items, cards, coins, and scores. Open a compatible older save and return to the map once to create its portable file.
 
 The ROM is the only game file you must supply. The default remastered presentation includes themed backgrounds, layered scenery, animated blocks and coins, translucent water, and input hints that switch between keyboard and Xbox-style controllers. The art ZIP or the resource packs add Toad, Toadette, Luigi's own design, and more artwork.
 

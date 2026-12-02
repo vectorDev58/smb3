@@ -67,7 +67,7 @@ target_include_directories(smb3 PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 # Apply full image validation to both file selection and the command line.
 set_property(SOURCE "${NESRECOMP_ROOT}/runner/cyc/cyc_host.c" APPEND PROPERTY
     COMPILE_DEFINITIONS cyc_load_ines=smb3_load_ines)
-target_sources(smb3 PRIVATE src/rom_validation.c)
+target_sources(smb3 PRIVATE src/campaign.cpp src/rom_validation.c)
 target_compile_definitions(smb3 PRIVATE "SMB3_ROM_SHA256=\"${SMB3_ROM_SHA256}\"")
 set(sha256_dir "${CMAKE_SOURCE_DIR}/.deps/recomp-ui/src/common")
 target_include_directories(smb3 PRIVATE "${sha256_dir}" "${CMAKE_SOURCE_DIR}/.deps/recomp-ui/src")
