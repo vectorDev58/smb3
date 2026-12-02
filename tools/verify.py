@@ -51,6 +51,11 @@ def main():
                         "--hash-out", out / "interpreter.hash", "--screenshot", out / "interpreter.png",
                         "--wav-out", out / "interpreter.wav"])
     assert (out / "native.hash").read_bytes() == (out / "interpreter.hash").read_bytes(), "Native/interpreter state mismatch"
+    lines = (out / "native.hash").read_text(encoding="ascii").splitlines()
+    checkpoints = json.loads(route.with_name("first-level-checkpoints.json").read_text(encoding="ascii"))
+    for frame, expected in checkpoints.items():
+        actual = hashlib.sha256(lines[int(frame)].encode("ascii")).hexdigest()
+        assert actual == expected, f"World 1-1 regression at checkpoint frame {frame}"
     assert (out / "first-level.png").read_bytes() == (out / "interpreter.png").read_bytes(), "Picture mismatch"
     assert (out / "audio.wav").read_bytes() == (out / "interpreter.wav").read_bytes(), "Audio mismatch"
     ram = cpu_ram_from_log(out / "first-level.bin")
@@ -60,7 +65,6 @@ def main():
 
     run("restored", ["--frames", 600, "--input", route, "--load-state", out / "checkpoint.cycstate",
                      "--hash-out", out / "restored.hash", "--wav-out", out / "restored.wav"])
-    lines = (out / "native.hash").read_text().splitlines()
     restored = (out / "restored.hash").read_text().splitlines()
     assert restored, "Empty state replay"
     first = int(restored[0].split()[0])
