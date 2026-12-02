@@ -2313,7 +2313,13 @@ int menu_action(void *, const RecompRuntimeUiItem *item) {
     frontend_screen(smb3::Screen::Main);
     return 1;
 }
-const RecompRuntimeUiCallbacks MenuCallbacks = {nullptr, menu_get, menu_set, menu_action};
+const RecompRuntimeUiCallbacks MenuCallbacks = [] {
+    RecompRuntimeUiCallbacks callbacks{};
+    callbacks.get_value = menu_get;
+    callbacks.set_value = menu_set;
+    callbacks.run_action = menu_action;
+    return callbacks;
+}();
 
 void preview(int index, ImVec2 position, float scale, int opacity = 255, bool peace = false) {
     const auto pixels = character_portrait(index, peace);

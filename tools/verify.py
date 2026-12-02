@@ -26,7 +26,7 @@ def main():
     rom, binary = ROOT / "private/baserom.nes", executable()
     read_rom(rom)
     if not binary.exists():
-        raise SystemExit("Primero ejecuta: python3 tools/smb3.py build")
+        raise SystemExit("Build the game first with python3 tools/smb3.py build.")
     out = ROOT / "verification/checks"
     out.mkdir(parents=True, exist_ok=True)
     (out / "result.json").unlink(missing_ok=True)
