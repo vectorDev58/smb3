@@ -29,6 +29,13 @@ if(NOT NESRECOMP_HEADLESS)
     set(SDL2_DIR "${CMAKE_BINARY_DIR}/sdl2-config" CACHE PATH "SDL2 built by this project" FORCE)
 endif()
 include("${NESRECOMP_ROOT}/runner/cyc/project.cmake")
+find_package(Python3 3.11 REQUIRED COMPONENTS Interpreter)
+set(hook_sites "${CMAKE_CURRENT_BINARY_DIR}/runtime_hooks.inc")
+set(hook_callbacks "${CMAKE_CURRENT_BINARY_DIR}/hook_callbacks.inc")
+add_custom_command(OUTPUT "${hook_sites}" "${hook_callbacks}"
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/runtime_hooks.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/game.toml" "${hook_sites}" "${hook_callbacks}"
+    DEPENDS game.toml tools/runtime_hooks.py VERBATIM)
 if(SMB3_NATIVE_RECOMP)
     set(SMB3_ROM "${CMAKE_SOURCE_DIR}/private/baserom.nes" CACHE FILEPATH "SMB3 USA original ROM")
     file(SHA256 "${SMB3_ROM}" rom_sha256)
@@ -40,14 +47,8 @@ if(SMB3_NATIVE_RECOMP)
         HOST_EXTRAS src/remaster.cpp)
 else()
     include("${NESRECOMP_ROOT}/runner/cyc/cyc.cmake")
-    find_package(Python3 3.11 REQUIRED COMPONENTS Interpreter)
-    set(hook_table "${CMAKE_CURRENT_BINARY_DIR}/runtime_hooks.inc")
-    add_custom_command(OUTPUT "${hook_table}"
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/runtime_hooks.py"
-                "${CMAKE_CURRENT_SOURCE_DIR}/game.toml" "${hook_table}"
-        DEPENDS game.toml tools/runtime_hooks.py VERBATIM)
-    add_executable(smb3 ${NESRECOMP_CYC_SOURCES} src/remaster.cpp src/runtime_rom.c "${hook_table}")
-    target_include_directories(smb3 PRIVATE ${NESRECOMP_CYC_INCLUDE_DIRS} "${CMAKE_CURRENT_BINARY_DIR}")
+    add_executable(smb3 ${NESRECOMP_CYC_SOURCES} src/remaster.cpp src/runtime_rom.c)
+    target_include_directories(smb3 PRIVATE ${NESRECOMP_CYC_INCLUDE_DIRS})
     target_link_libraries(smb3 PRIVATE ${NESRECOMP_CYC_LIBRARIES})
     target_compile_features(smb3 PRIVATE c_std_11)
     target_compile_definitions(smb3 PRIVATE CYC_GAME_PLAYERS=2 NESRECOMP_GAME_PLAYERS=2 CYC_GAME_REGION=0
@@ -60,6 +61,8 @@ else()
         endif()
     endif()
 endif()
+target_sources(smb3 PRIVATE "${hook_sites}" "${hook_callbacks}")
+target_include_directories(smb3 PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
 # Apply full image validation to both file selection and the command line.
 set_property(SOURCE "${NESRECOMP_ROOT}/runner/cyc/cyc_host.c" APPEND PROPERTY

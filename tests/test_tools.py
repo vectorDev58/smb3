@@ -3,12 +3,14 @@ from pathlib import Path
 import sys
 import tempfile
 import struct
+import tomllib
 import unittest
 from unittest.mock import Mock, patch
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import replay
+import runtime_hooks
 import smb3
 import startup
 from verify import cpu_ram_from_log
@@ -217,6 +219,36 @@ class PreparedAssetsTests(unittest.TestCase):
             smb3.prepare_assets()
         self.assertTrue(previous.exists())
         self.assertFalse((self.root / "assets.tmp").exists())
+
+
+class HookTableTests(unittest.TestCase):
+    def test_each_site_has_a_callback_at_the_same_address(self):
+        config = smb3.ROOT / "game.toml"
+        hooks = tomllib.loads(config.read_text(encoding="utf-8"))["mod_function_hook"]
+        with tempfile.TemporaryDirectory() as directory:
+            sites, callbacks = (Path(directory) / name for name in ("sites.inc", "callbacks.inc"))
+            runtime_hooks.write_hook_tables(config, sites, callbacks)
+            site_text, callback_text = sites.read_text(), callbacks.read_text()
+        self.assertEqual(site_text.count("    { "), len(hooks))
+        self.assertEqual(callback_text.count("    { "), len(hooks))
+        for hook in hooks:
+            key = f'"{hook["id"]}", 0x{hook["addr"]:04x}'
+            with self.subTest(hook=hook["id"]):
+                self.assertIn(f"    {{ {key}, ", site_text)
+                entry = f"    {{ {key}, {hook['callback']} }},"
+                if hook.get("requires_ui"):
+                    entry = f"#ifdef CYC_WITH_RECOMP_UI\n{entry}\n#endif"
+                self.assertIn(entry, callback_text)
+
+    def test_missing_callback_and_duplicate_id_fail_generation(self):
+        entry = '[[mod_function_hook]]\nid = "test-hook"\naddr = 0x8000\nbytes = "AA BB"\n'
+        duplicate = entry + 'callback = "test_callback"\n'
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for content, message in ((entry, "Invalid hook callback"), (duplicate * 2, "duplicate hook ID")):
+                (root / "game.toml").write_text(content)
+                with self.assertRaisesRegex(ValueError, message):
+                    runtime_hooks.write_hook_tables(root / "game.toml", root / "sites", root / "callbacks")
 
 
 class MemoryLogTests(unittest.TestCase):

@@ -34,7 +34,6 @@ constexpr int coop_index(uint16_t address) {
     for (size_t i = 0; i < CoopRamSize; ++i) if (CoopRam[i] == address) return int(i);
     return -1;
 }
-constexpr uint16_t CoopPlayerUpdate = 0xA3CA;
 enum CoopIndex { PadHolding = 0, PadInput = 1, XHi = 2, YHi = 3, X = 4, Y = 5, SpriteY = 7, XVel = 8, YVel = 9,
                  Suit = 15, Flip = 17, Dying = 19, AboveTop = 28, FlashInv = 34 };
 static_assert(CoopRam[XHi] == 0x75 && CoopRam[Y] == 0xa2 && CoopRam[SpriteY] == 0xb4 && CoopRam[Suit] == 0xed &&
@@ -220,7 +219,7 @@ inline void coop_keep_in_view(const uint8_t *ram) {
 
 // Player_Update entry. Its first run is the lead's; a pushed return address runs it again
 // for the partner, who then has the RAM, controller 2 and its own sprites.
-inline int coop_player_update(const uint8_t *ram) {
+inline int coop_player_update(const uint8_t *ram, uint16_t site) {
     if (!coop_in_level(ram)) {
         coop.partner[Dying] = 0;
         coop.present = 0;
@@ -248,7 +247,7 @@ inline int coop_player_update(const uint8_t *ram) {
         if (!coop_partner_active() || ram[0xf1] || ram[0xce] || ram[0x571] || ram[0x559] || ram[0x5f2]) return 0;
         CycModRegs registers{};
         cyc_mod_regs(&registers);
-        constexpr uint16_t again = CoopPlayerUpdate - 1; // RTS adds one.
+        const uint16_t again = site - 1; // RTS adds one.
         cyc_mod_poke(0x100 | registers.s, again >> 8);
         cyc_mod_poke(0x100 | uint8_t(registers.s - 1), again & 255);
         registers.s -= 2;
@@ -382,8 +381,7 @@ inline bool coop_spare_partner() {
 // The object met the nearer one, so the other runs it too, swapped in, and the carry (somebody stands on
 // it, so a falling log falls) counts either. Without this, a partner whose bubble pops on the lead's log
 // takes the log from the lead, and both fall.
-constexpr uint16_t CoopPlatformCollide = 0xBAA7;
-inline int coop_platform(const uint8_t *ram) {
+inline int coop_platform(const uint8_t *ram, uint16_t site) {
     static bool inside = false; // The committed calls reach this hook again.
     if (inside || !coop_in_level(ram) || coop.pass != CoopPass::Idle || !coop_partner_active()) return 0;
     inside = true;
@@ -391,10 +389,10 @@ inline int coop_platform(const uint8_t *ram) {
     cyc_mod_regs(&saved);
     call = saved;
     coop_exchange();
-    const bool other = cyc_mod_call_commit_hooked(CoopPlatformCollide, &call) && (call.p & 1);
+    const bool other = cyc_mod_call_commit_hooked(site, &call) && (call.p & 1);
     coop_exchange();
     call = saved;
-    const bool done = cyc_mod_call_commit_hooked(CoopPlatformCollide, &call);
+    const bool done = cyc_mod_call_commit_hooked(site, &call);
     inside = false;
     if (!done) return 0; // The ROM's own call, for the player in RAM.
     if (other) call.p |= 1;
@@ -458,9 +456,7 @@ inline void coop_part_power_ups(const uint8_t *ram, int slot) {
 // mushroom's growth. Each branches on LDA <Player_Suit; clearing Z takes the big player's way. In co-op
 // a block keeps its item when either player is big, and whoever takes a flower or leaf gets its suit,
 // as the ROM's own Big ? block items give it.
-constexpr uint16_t CoopBlockFlower = 0xB7F5, CoopBlockLeaf = 0xB803, CoopTakeFlower = 0xA9FB, CoopTakeLeaf = 0xAC2D;
-inline int coop_skip_mushroom(const uint8_t *ram, uint16_t site) {
-    const bool block = site == CoopBlockFlower || site == CoopBlockLeaf;
+inline int coop_skip_mushroom(const uint8_t *ram, bool block) {
     if (!coop_in_level(ram) || (block && !(coop.present && coop.partner[Suit]))) return 0; // partner: the other player
     CycModRegs registers{};
     cyc_mod_regs(&registers);

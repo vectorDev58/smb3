@@ -72,7 +72,7 @@ inline int remember_collision_box(const uint8_t *ram, bool enabled) {
     return 0;
 }
 
-inline int intersect_world_boxes(const uint8_t *ram, bool enabled) {
+inline int intersect_world_boxes(const uint8_t *ram, uint16_t site, bool enabled) {
     if (!wide_level(ram, enabled) || cyc_mod_isolated()) return 0;
     CycModRegs registers{};
     cyc_mod_regs(&registers);
@@ -98,7 +98,7 @@ inline int intersect_world_boxes(const uint8_t *ram, bool enabled) {
     const uint8_t first = ram[0], second = ram[2];
     cyc_mod_poke(0, 96);
     cyc_mod_poke(2, uint8_t(96 + difference));
-    const bool done = cyc_mod_call_commit(0xd97b, &registers);
+    const bool done = cyc_mod_call_commit(site, &registers);
     cyc_mod_poke(0, first);
     cyc_mod_poke(2, second);
     return done;
@@ -297,7 +297,7 @@ inline int projectile_world_x(int meta, int low, uint8_t id, int near) {
     return high & 0x10 ? unwrap(low, (high & 15) * 256 + tag) : tag == id && high < 16 ? high * 256 + low : unwrap(low, near);
 }
 
-inline int update_projectile(const uint8_t *ram, bool enabled, bool player = false) {
+inline int update_projectile(const uint8_t *ram, uint16_t site, bool enabled, bool player = false) {
     if (!wide_level(ram, enabled) || cyc_mod_isolated()) return 0;
     CycModRegs registers{};
     cyc_mod_regs(&registers);
@@ -329,7 +329,7 @@ inline int update_projectile(const uint8_t *ram, bool enabled, bool player = fal
     projectile_world = world;
     updating_projectile = !player;
     updating_player_projectile = player;
-    const bool done = cyc_mod_call_commit_hooked(player ? 0xa333 : 0xaf24, &registers);
+    const bool done = cyc_mod_call_commit_hooked(site, &registers);
     updating_projectile = updating_player_projectile = false;
     cyc_mod_poke(0x12, camera >> 8);
     cyc_mod_poke(0xfd, camera & 255);
@@ -350,7 +350,7 @@ inline int update_projectile(const uint8_t *ram, bool enabled, bool player = fal
     return 1;
 }
 
-inline int update_cannon(const uint8_t *ram, bool enabled) {
+inline int update_cannon(const uint8_t *ram, uint16_t site, bool enabled) {
     if (!wide_level(ram, enabled) || cyc_mod_isolated()) return 0;
     CycModRegs registers{};
     cyc_mod_regs(&registers);
@@ -367,7 +367,7 @@ inline int update_cannon(const uint8_t *ram, bool enabled) {
     cyc_mod_poke(0xfd, local_camera & 255);
     cyc_mod_poke(0x75, proxy_player >> 8);
     cyc_mod_poke(0x90, proxy_player & 255);
-    const bool done = cyc_mod_call_commit_hooked(0xbb81, &registers);
+    const bool done = cyc_mod_call_commit_hooked(site, &registers);
     cyc_mod_poke(0x12, camera >> 8);
     cyc_mod_poke(0xfd, camera & 255);
     cyc_mod_poke(0x75, player >> 8);

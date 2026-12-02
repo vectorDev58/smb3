@@ -200,14 +200,14 @@ int actor_spawning(uint16_t) {
     return 0;
 }
 int projectile_origin(uint16_t) { return smb3::projectile_origin(cyc_cpu_ram(), true); }
-int update_projectile(uint16_t) {
+int update_projectile(uint16_t site) {
     smb3::coop_special_begin(cyc_cpu_ram()); // Undone after the object's turn by smb3.coop-special-done.
-    return smb3::update_projectile(cyc_cpu_ram(), true);
+    return smb3::update_projectile(cyc_cpu_ram(), site, true);
 }
 int projectile_hit(uint16_t) { return smb3::projectile_hit(cyc_cpu_ram()); }
-int update_player_projectile(uint16_t) { return smb3::update_projectile(cyc_cpu_ram(), true, true); }
+int update_player_projectile(uint16_t site) { return smb3::update_projectile(cyc_cpu_ram(), site, true, true); }
 int player_projectile_hit(uint16_t) { return smb3::player_projectile_hit(cyc_cpu_ram()); }
-int update_cannon(uint16_t) { return smb3::update_cannon(cyc_cpu_ram(), true); }
+int update_cannon(uint16_t site) { return smb3::update_cannon(cyc_cpu_ram(), site, true); }
 int actor_draw_start(uint16_t) {
     smb3::coop_object_begin(cyc_cpu_ram());
     return smb3::actor_drawing(cyc_cpu_ram(), true, true);
@@ -217,18 +217,19 @@ int actor_draw_end(uint16_t) {
     smb3::coop_object_end(cyc_cpu_ram());
     return handled;
 }
-int coop_player_hook(uint16_t) { return smb3::coop_player_update(cyc_cpu_ram()); }
+int coop_player_hook(uint16_t site) { return smb3::coop_player_update(cyc_cpu_ram(), site); }
 int coop_player_done_hook(uint16_t) { return smb3::coop_player_done(cyc_cpu_ram()); }
 int coop_scrolling_hook(uint16_t) { return smb3::coop_scrolling(cyc_cpu_ram()); }
 int coop_die_hook(uint16_t) { return smb3::coop_die(cyc_cpu_ram()); }
 int coop_throw_hook(uint16_t) { return smb3::coop_throw(cyc_cpu_ram()); }
 int coop_special_done_hook(uint16_t) { smb3::coop_object_end(cyc_cpu_ram()); return 0; }
-int coop_skip_mushroom_hook(uint16_t site) { return smb3::coop_skip_mushroom(cyc_cpu_ram(), site); }
-int coop_platform_hook(uint16_t) { return smb3::coop_platform(cyc_cpu_ram()); }
+int coop_block_power_up_hook(uint16_t) { return smb3::coop_skip_mushroom(cyc_cpu_ram(), true); }
+int coop_take_power_up_hook(uint16_t) { return smb3::coop_skip_mushroom(cyc_cpu_ram(), false); }
+int coop_platform_hook(uint16_t site) { return smb3::coop_platform(cyc_cpu_ram(), site); }
 int coop_map_item_hook(uint16_t) { return smb3::coop_map_item(cyc_cpu_ram()); }
 int actor_keep_visible(uint16_t) { return smb3::keep_visible_actor(cyc_cpu_ram(), true); }
 int remember_collision_box(uint16_t) { return smb3::remember_collision_box(cyc_cpu_ram(), true); }
-int intersect_world_boxes(uint16_t) { return smb3::intersect_world_boxes(cyc_cpu_ram(), true); }
+int intersect_world_boxes(uint16_t site) { return smb3::intersect_world_boxes(cyc_cpu_ram(), site, true); }
 int shell_block_boundary(uint16_t) { return smb3::shell_block_boundary(cyc_cpu_ram(), true); }
 int player_crush_boundary(uint16_t) {
     return smb3::coop_spare_partner() ? 0 : smb3::player_crush_boundary(cyc_cpu_ram(), true);
@@ -236,42 +237,21 @@ int player_crush_boundary(uint16_t) {
 int player_window_boundary(uint16_t) { return smb3::player_window_boundary(cyc_cpu_ram(), true); }
 int autoscroll_player(uint16_t) { return smb3::autoscroll_player(cyc_cpu_ram(), true); }
 
-const int ActorHooksRegistered[] = {
-    nes_mod_register_function_entry_plugin("smb3.wide-visibility", 0xD7AB, actor_visibility),
-    nes_mod_register_function_entry_plugin("smb3.wide-spawn", 0xB836, actor_spawning),
-    nes_mod_register_function_entry_plugin("smb3.wide-projectile-origin", 0xC454, projectile_origin),
-    nes_mod_register_function_entry_plugin("smb3.wide-projectile", 0xAF24, update_projectile),
-    nes_mod_register_function_entry_plugin("smb3.wide-projectile-hit", 0xB7D1, projectile_hit),
-    nes_mod_register_function_entry_plugin("smb3.wide-player-projectile", 0xA333, update_player_projectile),
-    nes_mod_register_function_entry_plugin("smb3.wide-player-projectile-hit", 0xA68D, player_projectile_hit),
-    nes_mod_register_function_entry_plugin("smb3.wide-cannon", 0xBB81, update_cannon),
-    nes_mod_register_function_entry_plugin("smb3.wide-actor-draw-start", 0xC9C2, actor_draw_start),
-    nes_mod_register_function_entry_plugin("smb3.wide-actor-draw-end", 0xC9C8, actor_draw_end),
-    nes_mod_register_function_entry_plugin("smb3.wide-actor-retain", 0xD3EF, actor_keep_visible),
-    nes_mod_register_function_entry_plugin("smb3.wide-box-origin", 0xD955, remember_collision_box),
-    nes_mod_register_function_entry_plugin("smb3.wide-box-intersect", 0xD97B, intersect_world_boxes),
-    nes_mod_register_function_entry_plugin("smb3.wide-shell-blocks", 0xCCA0, shell_block_boundary),
-    nes_mod_register_function_entry_plugin("smb3.wide-player-crush", 0xA45C, player_crush_boundary),
-    nes_mod_register_function_entry_plugin("smb3.wide-player-boundary", 0xB1D0, player_window_boundary),
-    nes_mod_register_function_entry_plugin("smb3.wide-autoscroll", 0xBCC0, autoscroll_player),
-    nes_mod_register_function_entry_plugin("smb3.coop-player", smb3::CoopPlayerUpdate, coop_player_hook),
-    nes_mod_register_function_entry_plugin("smb3.coop-player-done", 0xA1AB, coop_player_done_hook),
-    nes_mod_register_function_entry_plugin("smb3.coop-scrolling", 0xB11F, coop_scrolling_hook),
-    nes_mod_register_function_entry_plugin("smb3.coop-die", 0xDA7C, coop_die_hook),
-    nes_mod_register_function_entry_plugin("smb3.coop-throw", 0xA247, coop_throw_hook),
-    nes_mod_register_function_entry_plugin("smb3.coop-special-done", 0xAF20, coop_special_done_hook),
-    nes_mod_register_function_entry_plugin("smb3.coop-block-flower", smb3::CoopBlockFlower, coop_skip_mushroom_hook),
-    nes_mod_register_function_entry_plugin("smb3.coop-block-leaf", smb3::CoopBlockLeaf, coop_skip_mushroom_hook),
-    nes_mod_register_function_entry_plugin("smb3.coop-take-flower", smb3::CoopTakeFlower, coop_skip_mushroom_hook),
-    nes_mod_register_function_entry_plugin("smb3.coop-take-leaf", smb3::CoopTakeLeaf, coop_skip_mushroom_hook),
-    nes_mod_register_function_entry_plugin("smb3.coop-platform", smb3::CoopPlatformCollide, coop_platform_hook),
-    nes_mod_register_function_entry_plugin("smb3.coop-map-item", 0xA60B, coop_map_item_hook),
-    nes_mod_register_savestate_hook("smb3.coop", smb3::coop_save, smb3::coop_load),
-#ifdef CYC_WITH_RECOMP_UI
-    nes_mod_register_function_entry_plugin("smb3.practice-world", 0x84A0, practice_start_world),
-    nes_mod_register_function_entry_plugin("smb3.practice-level", 0x8732, practice_enter_level),
-#endif
+struct FunctionHook {
+    const char *id;
+    uint16_t address;
+    NESModFunctionEntryCallback callback;
 };
+
+constexpr FunctionHook FunctionHooks[] = {
+#include "hook_callbacks.inc"
+};
+
+const bool HooksRegistered = [] {
+    for (const auto &hook : FunctionHooks)
+        if (!nes_mod_register_function_entry_plugin(hook.id, hook.address, hook.callback)) return false;
+    return nes_mod_register_savestate_hook("smb3.coop", smb3::coop_save, smb3::coop_load) != 0;
+}();
 
 void state_loaded(void *) {
 #ifdef CYC_WITH_RECOMP_UI
@@ -2130,27 +2110,7 @@ void power_on(void *) {
     cyc_run_native = false;
 #endif
     set_view(nullptr, view);
-    nes_mod_set_function_hook_enabled("smb3.wide-visibility", 1);
-    nes_mod_set_function_hook_enabled("smb3.wide-spawn", 1);
-    nes_mod_set_function_hook_enabled("smb3.wide-projectile-origin", 1);
-    nes_mod_set_function_hook_enabled("smb3.wide-projectile", 1);
-    nes_mod_set_function_hook_enabled("smb3.wide-projectile-hit", 1);
-    nes_mod_set_function_hook_enabled("smb3.wide-player-projectile", 1);
-    nes_mod_set_function_hook_enabled("smb3.wide-player-projectile-hit", 1);
-    nes_mod_set_function_hook_enabled("smb3.wide-cannon", 1);
-    nes_mod_set_function_hook_enabled("smb3.wide-actor-draw-start", 1);
-    nes_mod_set_function_hook_enabled("smb3.wide-actor-draw-end", 1);
-    nes_mod_set_function_hook_enabled("smb3.wide-actor-retain", 1);
-    nes_mod_set_function_hook_enabled("smb3.wide-box-origin", 1);
-    nes_mod_set_function_hook_enabled("smb3.wide-box-intersect", 1);
-    nes_mod_set_function_hook_enabled("smb3.wide-shell-blocks", 1);
-    nes_mod_set_function_hook_enabled("smb3.wide-player-crush", 1);
-    nes_mod_set_function_hook_enabled("smb3.wide-player-boundary", 1);
-    nes_mod_set_function_hook_enabled("smb3.wide-autoscroll", 1);
-    for (const char *id : {"smb3.coop-player", "smb3.coop-player-done", "smb3.coop-scrolling", "smb3.coop-die",
-                           "smb3.coop-throw", "smb3.coop-special-done", "smb3.coop-block-flower", "smb3.coop-block-leaf",
-                           "smb3.coop-take-flower", "smb3.coop-take-leaf", "smb3.coop-platform", "smb3.coop-map-item"})
-        nes_mod_set_function_hook_enabled(id, 1);
+    for (const auto &hook : FunctionHooks) nes_mod_set_function_hook_enabled(hook.id, 1);
     smb3::extra_sprites = {};
     smb3::displayed_extra_sprites = {};
     smb3::drawing_actor = -1;
@@ -2163,8 +2123,6 @@ void power_on(void *) {
     smb3::coop.pass = smb3::CoopPass::Idle;
     smb3::coop.swapped = 0;
 #ifdef CYC_WITH_RECOMP_UI
-    nes_mod_set_function_hook_enabled("smb3.practice-world", 1);
-    nes_mod_set_function_hook_enabled("smb3.practice-level", 1);
     practice_target = nullptr;
     practice_levels = smb3::practice_levels(rom);
     for (const auto &levels : practice_levels)
@@ -2522,8 +2480,7 @@ const CycHostOption Options[] = {
 };
 
 CycHostExtras make_extras() {
-    for (int registered : ActorHooksRegistered)
-        if (!registered) { std::fprintf(stderr, "Could not register the widescreen adaptation.\n"); std::abort(); }
+    if (!HooksRegistered) { std::fprintf(stderr, "Could not register the SMB3 hooks.\n"); std::abort(); }
     CycHostExtras extras{};
     extras.view_modes = 7;
     extras.initial_fit_width = 426;

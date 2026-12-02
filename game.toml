@@ -5,157 +5,191 @@ cycle_accurate = true
 cycle_seed_file = "recomp/seeds.txt"
 console = "nes"
 
+# SMB3 uses callback and requires_ui to generate registration and activation.
 [[mod_function_hook]]
 id = "smb3.wide-visibility"
+callback = "actor_visibility"
 addr = 0xD7AB
 bytes = "BD 61 06 C9 02 10 06 A9 FC 9D 51 06 60"
 
 [[mod_function_hook]]
 id = "smb3.wide-spawn"
+callback = "actor_spawning"
 addr = 0xB836
 bytes = "A4 5B A5 FD 18 79 32 B8 29 F0 85 05"
 
 [[mod_function_hook]]
 id = "smb3.wide-projectile-origin"
+callback = "projectile_origin"
 addr = 0xC454
 bytes = "20 54 DD D0 F8 60"
 
 [[mod_function_hook]]
 id = "smb3.wide-projectile"
+callback = "update_projectile"
 addr = 0xAF24
 bytes = "BD C6 7F F0 FA AD FE 05"
 
 [[mod_function_hook]]
 id = "smb3.wide-projectile-hit"
+callback = "projectile_hit"
 addr = 0xB7D1
 bytes = "8A 18 65 15 4A 90 4E A0 00"
 
 [[mod_function_hook]]
 id = "smb3.wide-player-projectile"
+callback = "update_player_projectile"
 addr = 0xA333
 bytes = "BD E1 7C F0 F0 C9 03 90 03"
 
 [[mod_function_hook]]
 id = "smb3.wide-player-projectile-hit"
+callback = "player_projectile_hit"
 addr = 0xA68D
 bytes = "A5 00 29 0F AA 86 01 A5 0C"
 
 [[mod_function_hook]]
 id = "smb3.wide-cannon"
+callback = "update_cannon"
 addr = 0xBB81
 bytes = "BD 15 7A F0 FA 48 BD E3 06"
 
 [[mod_function_hook]]
 id = "smb3.wide-actor-draw-start"
+callback = "actor_draw_start"
 addr = 0xC9C2
 bytes = "20 46 CA 20 F2 DA BD 61 06"
 
 [[mod_function_hook]]
 id = "smb3.wide-actor-draw-end"
+callback = "actor_draw_end"
 addr = 0xC9C8
 bytes = "BD 61 06 D0 05 A9 FF 9D 59 06"
 
 [[mod_function_hook]]
 id = "smb3.wide-actor-retain"
+callback = "actor_keep_visible"
 addr = 0xD3EF
 bytes = "85 00 20 54 DD F0 6D AD EF 03 D0 69"
 
 [[mod_function_hook]]
 id = "smb3.wide-box-origin"
+callback = "remember_collision_box"
 addr = 0xD955
 bytes = "BC 71 06 B9 F4 C2 29 0F 0A 0A A8 B5 AC"
 
 [[mod_function_hook]]
 id = "smb3.wide-box-intersect"
+callback = "intersect_world_boxes"
 addr = 0xD97B
 bytes = "A0 00 84 0B A5 02 38 E5 00 85 0A"
 
 [[mod_function_hook]]
 id = "smb3.wide-shell-blocks"
+callback = "shell_block_boundary"
 addr = 0xCCA0
 bytes = "B4 BE 10 06 C9 06 90 3A B0 04 C9 E4 B0 34"
 
 [[mod_function_hook]]
 id = "smb3.wide-player-crush"
+callback = "player_crush_boundary"
 addr = 0xA45C
 bytes = "C9 F8 90 12 AD EF 03 0D 59 05 D0 0A"
 
 [[mod_function_hook]]
 id = "smb3.wide-player-boundary"
+callback = "player_window_boundary"
 addr = 0xB1D0
 bytes = "A4 BD 30 09 C9 E8 90 30 A9 E8 4C E3 B1"
 
 [[mod_function_hook]]
 id = "smb3.wide-autoscroll"
+callback = "autoscroll_player"
 addr = 0xBCC0
 bytes = "A5 AB C9 10 90 04 C9 E0 90 16 AD 0E 7A"
 
 [[mod_function_hook]]
 id = "smb3.practice-world"
+callback = "practice_start_world"
+requires_ui = true
 addr = 0x84A0
 bytes = "A9 0A 8D 1F 07 A9 0B 8D 20 07 20 BF FF"
 
 [[mod_function_hook]]
 id = "smb3.practice-level"
+callback = "practice_enter_level"
+requires_ui = true
 addr = 0x8732
 bytes = "AC 29 07 C0 0D D0 06 A5 8B C9 03 F0 10"
 
 [[mod_function_hook]]
 id = "smb3.coop-player"
+callback = "coop_player_hook"
 addr = 0xA3CA
 bytes = "AD 78 05 F0 2B C9 0F 30"
 
 [[mod_function_hook]]
 id = "smb3.coop-player-done"
+callback = "coop_player_done_hook"
 addr = 0xA1AB
 bytes = "A5 F1 0D 71 05 0D 54 05"
 
 [[mod_function_hook]]
 id = "smb3.coop-scrolling"
+callback = "coop_scrolling_hook"
 addr = 0xB11F
 bytes = "AD EF 03 F0 03 4C AB B2"
 
 [[mod_function_hook]]
 id = "smb3.coop-die"
+callback = "coop_die_hook"
 addr = 0xDA7C
 bytes = "AD F4 04 09 01 8D F4 04"
 
 [[mod_function_hook]]
 id = "smb3.coop-throw"
+callback = "coop_throw_hook"
 addr = 0xA247
 bytes = "A5 ED C9 06 F0 04 C9 02"
 
 [[mod_function_hook]]
 id = "smb3.coop-special-done"
+callback = "coop_special_done_hook"
 addr = 0xAF20
 bytes = "CA 10 F8 60 BD C6 7F F0"
 
 [[mod_function_hook]]
 id = "smb3.coop-block-flower"
+callback = "coop_block_power_up_hook"
 addr = 0xB7F5
 bytes = "F0 02 A0 02 60"
 
 [[mod_function_hook]]
 id = "smb3.coop-block-leaf"
+callback = "coop_block_power_up_hook"
 addr = 0xB803
 bytes = "F0 02 A0 03 60"
 
 [[mod_function_hook]]
 id = "smb3.coop-take-flower"
+callback = "coop_take_power_up_hook"
 addr = 0xA9FB
 bytes = "D0 08 AC 86 05 D0 03"
 
 [[mod_function_hook]]
 id = "smb3.coop-take-leaf"
+callback = "coop_take_power_up_hook"
 addr = 0xAC2D
 bytes = "D0 08 AD 86 05 D0 03"
 
 [[mod_function_hook]]
 id = "smb3.coop-platform"
+callback = "coop_platform_hook"
 addr = 0xBAA7
 bytes = "20 36 D8 90 42 A5 B4 18"
 
 [[mod_function_hook]]
 id = "smb3.coop-map-item"
+callback = "coop_map_item_hook"
 addr = 0xA60B
 bytes = "A9 14 8D ED 03 AE 26 07"
