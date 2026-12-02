@@ -602,15 +602,17 @@ bool install_assets_zip(const std::filesystem::path &zip, const std::filesystem:
         const size_t start = local + 30 + little16(&data[local + 26]) + little16(&data[local + 28]);
         if (start + packed > data.size()) return fail();
         std::vector<uint8_t> file;
-        if (method == 0) file.assign(&data[start], &data[start] + packed);
+        if (method == 0 && packed == size) file.assign(data.data() + start, data.data() + start + packed);
         else if (method == 8) {
-            int length = 0;
-            char *inflated = stbi_zlib_decode_noheader_malloc(reinterpret_cast<const char *>(&data[start]),
-                                                              static_cast<int>(packed), &length);
-            if (inflated) file.assign(inflated, inflated + length);
-            STBI_FREE(inflated);
-        }
-        if (file.size() != size || crc32(file) != crc) return fail();
+            file.resize(size);
+            char empty_output = 0; // The decoder needs a valid pointer even for an empty buffer.
+            const int output_size = static_cast<int>(size);
+            const int length = stbi_zlib_decode_noheader_buffer(
+                size ? reinterpret_cast<char *>(file.data()) : &empty_output, output_size,
+                reinterpret_cast<const char *>(data.data() + start), static_cast<int>(packed));
+            if (length != output_size) return fail();
+        } else return fail();
+        if (crc32(file) != crc) return fail();
         const auto path = staging / std::filesystem::u8path(name);
         std::filesystem::create_directories(path.parent_path(), error);
         FILE *output = error ? nullptr : open_file(path, true);
