@@ -18,6 +18,23 @@ License texts and asset notices are retained under `licenses/`. A combined execu
 
 The launcher also uses `stb_image`, `stb_image_write` (Sean Barrett and contributors; public domain / MIT alternative) and `tinyfiledialogs` (Guillaume Vareille; zlib), vendored in recomp-ui with their notices in the source files. FreeType and HarfBuzz are optional system components; preserve their system license notices if bundling their binaries.
 
+## NESRecomp integration
+
+Keep the dependency sources at the revisions in `dependencies.json`. SMB3 uses `CycHostExtras` for lifecycle, settings, input, audio filtering, and the in-game overlay. The build also adapts a few call sites through the source properties in `CMakeLists.txt` and the macros in `src/window.h` and `src/state_menu_style.h`.
+
+| Upstream file | SMB3 behavior to check when updating |
+| --- | --- |
+| `cyc_sdl.c` with `SMB3_HOST_COPY` | Picture placement, keyboard and event routing, pauses, and VSync audio and pacing |
+| `cyc_sdl.c` with `cyc_input_eval` | Controller selection and simultaneous co-op |
+| `cyc_state_ui.cpp` | The save-state and rewind browser's fonts, controls, and translations |
+| `cyc_host.c` | Full PRG0 ROM validation for command-line launches |
+| `cyc_ui_launcher.c` | First launch, ROM selection, and optional art ZIP installation |
+| `cyc_ui_imgui.cpp` | Routing of the settings overlay and state browser |
+| `cyc_ui_menu.c` | Shared settings and bindings model |
+| `launcher_imgui.cpp` from recomp-ui | Spanish launcher text |
+
+Check those behaviors when replacing an adapter with an upstream callback. Intermediate presentation also needs its own render inputs. The current compositor still reads live PPU data, so the render snapshots collected for SMB3's split screen cover only part of the input required for threaded presentation. [NESRecomp host callback contract](https://github.com/mstan/nesrecomp/blob/77ad5b8264d7b60438aec1e1466df710c890f319/runner/cyc/cyc_host_extras.h)
+
 ## References
 
 - **Super Mario Bros. Remastered** by JHDev2006 and contributors is a GPL-3.0 Godot project. Its viewport behavior and game-style menus inspired the SMB3 presentation. The ROM importer in `RomAssetRipper.gd` and its sprite metadata informed the approach of combining ROM tile data with original templates and palettes. This integration ships its own code for those layers. [Super Mario Bros. Remastered](https://github.com/JHDev2006/Super-Mario-Bros.-Remastered-Public) · [ROM tile reader](https://github.com/JHDev2006/Super-Mario-Bros.-Remastered-Public/blob/main/Scripts/Classes/RomAssetRipper.gd)

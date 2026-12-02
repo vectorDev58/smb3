@@ -1,4 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
+option(CMAKE_EXPORT_COMPILE_COMMANDS "Export the compilation database for editors" ON)
 project(SMB3PC VERSION 0.3.0 LANGUAGES C CXX)
 # The Windows package runs without the Visual C++ Redistributable.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
