@@ -22,6 +22,29 @@ def cpu_ram_from_log(path):
     return data[12 + 36 + 288:12 + 36 + 288 + 2048]
 
 
+def check_audio_volumes(route, out, run, reference):
+    profiles = (("music-only", 100, 0), ("effects-only", 0, 100), ("muted", 0, 0))
+    for name, music, effects in profiles:
+        hashes = out / f"{name}.hash"
+        run(name, ["--frames", 600, "--input", route, "--music-volume", music, "--effects-volume", effects,
+                   "--wav-out", out / f"{name}.wav", "--hash-out", hashes])
+        assert hashes.read_bytes() == reference, f"{name} changed gameplay"
+
+    def audible(name, first, last):
+        with wave.open(str(out / f"{name}.wav"), "rb") as audio:
+            start = audio.getnframes() * first // 600
+            end = audio.getnframes() * last // 600
+            assert end > start
+            audio.setpos(start)
+            return any(audio.readframes(end - start))
+
+    # The level entrance chime plays before the music in 1-1 starts.
+    assert audible("effects-only", 380, 420) and not audible("music-only", 380, 420)
+    assert audible("music-only", 555, 590) and not audible("effects-only", 555, 590)
+    assert not audible("muted", 0, 600)
+    print("Audio: separate controls isolate the entrance chime and level music without changing gameplay.", flush=True)
+
+
 def main():
     rom, binary = ROOT / "private/baserom.nes", executable()
     read_rom(rom)
@@ -70,6 +93,7 @@ def main():
     first = int(restored[0].split()[0])
     assert 300 <= first < 600 and lines[first:] == restored, "Save/load changed the resumed game"
     print("1-1: picture, audio, CPU and memory match; save/load keeps the continuation.", flush=True)
+    check_audio_volumes(route, out, run, (out / "native.hash").read_bytes())
 
     worlds = []
     for world in range(8):

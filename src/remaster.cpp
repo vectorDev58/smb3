@@ -1,6 +1,7 @@
 #include "pixels.h"
 #include "characters.h"
 #include "art.h"
+#include "audio.h"
 #include "frontend.h"
 #include "compose.h"
 #include "ui_language.h"
@@ -137,6 +138,10 @@ int practice_enter_level(uint16_t) {
 }
 #endif
 
+// The PRG0 sound driver processes effects first, followed by the music tracks.
+int audio_effects_begin(uint16_t) { smb3_audio_effect_writes(true); return 0; }
+int audio_effects_end(uint16_t) { smb3_audio_effect_writes(false); return 0; }
+
 int actor_visibility(uint16_t) { return smb3::wide_visibility(cyc_cpu_ram(), true); }
 int actor_spawning(uint16_t) {
     smb3::spawn_visible_actors(cyc_cpu_ram(), true);
@@ -193,7 +198,9 @@ constexpr FunctionHook FunctionHooks[] = {
 const bool HooksRegistered = [] {
     for (const auto &hook : FunctionHooks)
         if (!nes_mod_register_function_entry_plugin(hook.id, hook.address, hook.callback)) return false;
-    return nes_mod_register_savestate_hook("smb3.coop", smb3::coop_save, smb3::coop_load) != 0;
+    return nes_mod_register_savestate_hook("smb3.coop", smb3::coop_save, smb3::coop_load) &&
+        nes_mod_register_savestate_hook("smb3.audio-routing", smb3_audio_save_routing, smb3_audio_load_routing) &&
+        nes_mod_register_savestate_validator("smb3.audio-routing", smb3_audio_validate_routing);
 }();
 
 void state_loaded(void *) {
@@ -216,6 +223,8 @@ void state_loaded(void *) {
 }
 
 bool option(void *, const char *name, const char *value) {
+    if (!std::strcmp(name, "--music-volume")) return smb3::parse_bounded_integer(value, 0, 100, settings.music_volume);
+    if (!std::strcmp(name, "--effects-volume")) return smb3::parse_bounded_integer(value, 0, 100, settings.effects_volume);
     if (!std::strcmp(name, "--export-assets")) std::exit(export_assets(value) ? 0 : 1);
     if (!std::strcmp(name, "--install-assets"))
         std::exit(smb3_install_assets(value) ? 0 : 1);
@@ -296,6 +305,7 @@ void filter_pause_audio(void *, int16_t *samples, size_t count) {
 #endif
 
 void power_on(void *) {
+    smb3_audio_reset_routing();
     invalidate_frame_snapshot();
 #ifdef CYC_WITH_RECOMP_UI
     release_pause();
@@ -440,6 +450,10 @@ const char *const HudStyles[] = {"Classic", "Remastered"};
 const char *const StarStyles[] = {"Classic", "Rainbow"};
 const char *const Languages[] = {"English", "Español"};
 const RecompRuntimeUiItem MenuItems[] = {
+    {"smb3.music_volume", "Audio", "Music volume", "Set the volume of the music.",
+     RECOMP_RUNTIME_UI_INT, 0, 100, 5, nullptr, 0, nullptr},
+    {"smb3.effects_volume", "Audio", "Sound effects volume", "Set the volume of the sound effects.",
+     RECOMP_RUNTIME_UI_INT, 0, 100, 5, nullptr, 0, nullptr},
     {"smb3.language", "System", "Language", "Choose the language of the menus.",
      RECOMP_RUNTIME_UI_CHOICE, 0, 1, 1, Languages, 2, nullptr},
     {"smb3.home", "Remastered", "Main menu", "Return to the title screen without ending the session.",
@@ -469,11 +483,21 @@ int menu_get(void *, const RecompRuntimeUiItem *item, int *value) {
     else if (!std::strcmp(item->key, "smb3.parallax")) *value = settings.parallax;
     else if (!std::strcmp(item->key, "smb3.hud")) *value = settings.modern_hud;
     else if (!std::strcmp(item->key, "smb3.star")) *value = settings.rainbow_star;
+    else if (!std::strcmp(item->key, "smb3.music_volume")) *value = settings.music_volume;
+    else if (!std::strcmp(item->key, "smb3.effects_volume")) *value = settings.effects_volume;
     else return 0;
     return 1;
 }
 int menu_set(void *, const RecompRuntimeUiItem *item, int value) {
-    if (value < 0 || value > 1) return 0;
+    if (value < item->minimum || value > item->maximum) return 0;
+    if (!std::strcmp(item->key, "smb3.music_volume")) {
+        settings.music_volume = value;
+        return 1;
+    }
+    if (!std::strcmp(item->key, "smb3.effects_volume")) {
+        settings.effects_volume = value;
+        return 1;
+    }
     if (!std::strcmp(item->key, "smb3.language")) {
         settings.spanish_ui = value == 1;
         return 1;
@@ -663,6 +687,8 @@ void frontend_frame_end(void *) {
 }
 
 const CycHostOption Options[] = {
+    {"--music-volume", true, "Music volume, 0 to 100"},
+    {"--effects-volume", true, "Sound effects volume, 0 to 100"},
     {"--character", true, "mario | luigi | toad | toadette (look)"},
     {"--graphics", true, "classic | remastered"},
     {"--aspect", true, "native | 16:9 | fit"},
@@ -674,6 +700,11 @@ const CycHostOption Options[] = {
     {"--install-assets", true, "Install ZIP (smb3-pc-assets.zip) as assets/ beside the executable"},
 };
 
+void begin_frame(void *context) {
+    smb3_audio_set_volumes(settings.music_volume, settings.effects_volume);
+    frame_begin(context);
+}
+
 CycHostExtras make_extras() {
     if (!HooksRegistered) { std::fprintf(stderr, "Could not register the SMB3 hooks.\n"); std::abort(); }
     CycHostExtras extras{};
@@ -684,7 +715,7 @@ CycHostExtras make_extras() {
     extras.load_setting = smb3::load_setting;
     extras.save_settings = smb3::save_settings;
     extras.power_on = power_on;
-    extras.frame_begin = frame_begin;
+    extras.frame_begin = begin_frame;
     extras.frame_end = frontend_frame_end;
     extras.input = frontend_input;
     extras.state_loaded = state_loaded;

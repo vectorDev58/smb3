@@ -14,6 +14,8 @@ struct Settings {
     int parallax = 1;
     int modern_hud = 1;
     int rainbow_star = 0;
+    int music_volume = 100;
+    int effects_volume = 100;
     bool spanish_ui = false;
 };
 

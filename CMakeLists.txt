@@ -65,6 +65,24 @@ endif()
 target_sources(smb3 PRIVATE "${hook_sites}" "${hook_callbacks}")
 target_include_directories(smb3 PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
+# Add the game's volume policy before PCM synthesis without editing NESRecomp.
+set(engine_apu "${NESRECOMP_ROOT}/runner/cyc/hw_apu.c")
+set(smb3_apu "${CMAKE_CURRENT_BINARY_DIR}/smb3_apu.c")
+add_custom_command(OUTPUT "${smb3_apu}"
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/audio_apu.py"
+            "${engine_apu}" "${smb3_apu}"
+    DEPENDS "${engine_apu}" tools/audio_apu.py VERBATIM)
+get_target_property(smb3_sources smb3 SOURCES)
+if(NOT engine_apu IN_LIST smb3_sources)
+    message(FATAL_ERROR "NESRecomp's APU source moved. Check the SMB3 audio integration.")
+endif()
+list(REMOVE_ITEM smb3_sources "${engine_apu}")
+set_property(TARGET smb3 PROPERTY SOURCES "${smb3_sources}")
+get_property(apu_definitions SOURCE "${engine_apu}" PROPERTY COMPILE_DEFINITIONS)
+set_property(SOURCE "${smb3_apu}" PROPERTY COMPILE_DEFINITIONS "${apu_definitions}")
+target_sources(smb3 PRIVATE "${smb3_apu}")
+target_include_directories(smb3 PRIVATE src)
+
 # Apply full image validation to both file selection and the command line.
 set_property(SOURCE "${NESRECOMP_ROOT}/runner/cyc/cyc_host.c" APPEND PROPERTY
     COMPILE_DEFINITIONS cyc_load_ines=smb3_load_ines)

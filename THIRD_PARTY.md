@@ -26,6 +26,7 @@ Keep the dependency sources at the revisions in `dependencies.json`. SMB3 uses `
 | --- | --- |
 | `cyc_sdl.c` with `SMB3_HOST_COPY` | Picture placement, keyboard and event routing, pauses, and VSync audio and pacing |
 | `cyc_sdl.c` with `cyc_input_eval` | Controller selection and simultaneous co-op |
+| Build-only copy of `hw_apu.c` | Music and sound effects gain before the APU mixer |
 | `cyc_state_ui.cpp` | The save-state and rewind browser's fonts, controls, and translations |
 | `cyc_host.c` | Full PRG0 ROM validation for command-line launches |
 | `cyc_ui_launcher.c` | First launch, ROM selection, and optional art ZIP installation |
