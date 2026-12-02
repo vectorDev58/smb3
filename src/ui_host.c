@@ -312,6 +312,7 @@ void smb3_ui_bind_label(int player, int button, int gamepad, char *out, size_t s
 // shortcut: chosen once at start from VSync and SDL 2's whole-hertz refresh; measure the real
 // refresh if a display stutters every few minutes.
 static double display_frame_rate; // 0: the NES's own rate
+static int audio_output_rate;
 bool smb3_ui_init(SDL_Window *window, SDL_Renderer *renderer, const CycUiHost *host) {
     SDL_RendererInfo info;
     SDL_DisplayMode mode;
@@ -325,6 +326,17 @@ double smb3_frame_seconds(void) {
 }
 bool smb3_audio_enable(int sample_rate) {
     if (display_frame_rate) sample_rate = (int)(sample_rate / (display_frame_rate * cyc_host_frame_seconds()) + 0.5);
+    audio_output_rate = sample_rate;
     return cyc_audio_enable(sample_rate);
+}
+
+bool smb3_ui_restore_campaign(const uint8_t *data, size_t size, char *error, size_t capacity) {
+    if (smb3_ui_restore(data, size, error, capacity)) return true;
+    if (!audio_output_rate || !smb3_ui_states_available()) return false;
+    // A different VSync rate can make the old PCM buffer incompatible with this audio device.
+    cyc_audio_enable(0);
+    const bool restored = smb3_ui_restore(data, size, error, capacity);
+    cyc_audio_enable(audio_output_rate);
+    return restored;
 }
 #endif

@@ -568,7 +568,7 @@ bool load_campaign_save() {
     char error[256]{};
     const bool matching = !data.empty() &&
         (!progress || smb3::campaign_checkpoint_matches(*progress, data.data(), data.size()));
-    const bool exact = matching && smb3_ui_restore(data.data(), data.size(), error, sizeof error);
+    const bool exact = matching && smb3_ui_restore_campaign(data.data(), data.size(), error, sizeof error);
     if (!exact && (!progress || !practice_boot.restore())) {
         std::fprintf(stderr, "SMB3 Remastered: %s\n", *error ? error : "campaign save unavailable");
         return false;

@@ -23,6 +23,7 @@ bool smb3_install_assets(const char *zip); // Unpacks smb3-pc-assets.zip as asse
 const char *smb3_ui_status(void);
 bool smb3_ui_states_available(void);
 bool smb3_ui_restore(const uint8_t *data, size_t size, char *error, size_t capacity);
+bool smb3_ui_restore_campaign(const uint8_t *data, size_t size, char *error, size_t capacity);
 #ifdef __cplusplus
 }
 #endif
