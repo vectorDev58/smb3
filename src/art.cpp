@@ -103,13 +103,16 @@ static Image load_image(const std::filesystem::path &path, int64_t max_pixels = 
 }
 
 std::vector<uint8_t> read_file(const std::filesystem::path &path, size_t limit) {
-    std::vector<uint8_t> data;
+    std::error_code error;
+    const auto size = std::filesystem::file_size(path, error);
+    if (error || size > limit) return {};
     FILE *file = open_file(path);
-    if (!file) return data;
-    data.resize(limit + 1);
-    data.resize(std::fread(data.data(), 1, data.size(), file));
+    if (!file) return {};
+    std::vector<uint8_t> data(static_cast<size_t>(size));
+    const bool complete = (data.empty() || std::fread(data.data(), 1, data.size(), file) == data.size()) &&
+                          std::fgetc(file) == EOF && !std::ferror(file);
     std::fclose(file);
-    if (data.size() > limit) data.clear();
+    if (!complete) data.clear();
     return data;
 }
 
