@@ -18,8 +18,8 @@ int smb3_ui_chosen_pad(int player);
 void smb3_ui_choose_pad(int player, int pad);
 bool smb3_coop_enabled(void); // src/remaster.cpp
 void smb3_coop_join(void); // src/remaster.cpp
-bool smb3_assets_missing(void); // src/remaster.cpp: no prepared art or resource packs beside the executable
-bool smb3_install_assets(const char *zip); // src/remaster.cpp: unpacks smb3-pc-assets.zip as assets/
+bool smb3_assets_missing(void); // No prepared art or resource packs beside the executable.
+bool smb3_install_assets(const char *zip); // Unpacks smb3-pc-assets.zip as assets/.
 const char *smb3_ui_status(void);
 bool smb3_ui_states_available(void);
 bool smb3_ui_restore(const uint8_t *data, size_t size, char *error, size_t capacity);
