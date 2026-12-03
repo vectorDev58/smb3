@@ -406,6 +406,10 @@ int main() {
     assert(smb3::water_tile(6, 0x8f, sea_water, sea_solid) == WaterTile::Submerged);
     assert(smb3::water_tile(2, 0x94, plains_water, fortress_solid) == WaterTile::Dry);
     assert(smb3::water_tile(2, 0xdc, plains_water, fortress_solid) == WaterTile::Wave);
+    constexpr uint8_t ice_water[] = {0xff, 0x4b, 0xff, 0xc1};
+    assert(smb3::water_tile(14, 0xe2, ice_water, fortress_solid) == WaterTile::Edge);
+    assert(smb3::water_tile(14, 0xee, ice_water, fortress_solid) == WaterTile::Edge);
+    assert(smb3::water_tile(14, 0xef, ice_water, fortress_solid) == WaterTile::Dry);
     assert(smb3::water_partition(0xa0, 0xa0, false) && smb3::water_partition(0xa0, 0x40, false));
     assert(!smb3::water_partition(0xa0, 0x40, true) && !smb3::water_partition(0xc0, 0x00, false));
     constexpr uint32_t water_body = 0x884386ca, water_crest = 0xbcdcf6ff;
@@ -414,6 +418,8 @@ int main() {
     assert(smb3::water_overlay(WaterTile::Wave, 0, 3, water_body, water_crest) == 0);
     assert(smb3::water_overlay(WaterTile::Wave, 2, 2, water_body, water_crest) == water_crest);
     assert(smb3::water_overlay(WaterTile::Wave, 3, 3, water_body, water_crest) == water_body);
+    assert(smb3::water_overlay(WaterTile::Edge, 3, 10, water_body, water_crest) == water_body);
+    assert(smb3::water_overlay(WaterTile::Edge, 2, 10, water_body, water_crest) == 0);
     assert(smb3::tile_animation(0x60) == smb3::TileAnimation::Question);
     assert(smb3::tile_animation(0x66) == smb3::TileAnimation::None);
     assert(smb3::tile_animation(0x70) == smb3::TileAnimation::Brick);

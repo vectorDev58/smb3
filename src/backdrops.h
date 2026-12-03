@@ -141,9 +141,11 @@ inline Image landscape_layer(const Backdrop &style, const uint8_t *hill_pattern,
     return result;
 }
 
-enum class WaterTile { Dry, Fill, Wave, SeaSurface, Submerged };
+enum class WaterTile { Dry, Fill, Wave, SeaSurface, Submerged, Edge };
 
 inline WaterTile water_tile(int tileset, unsigned tile, const uint8_t *limits, const uint8_t *solid) {
+    // The underground water-edge metatiles include both solid ground and water texels.
+    if (tileset == 14 && tile >= 0xe2 && tile <= 0xee) return WaterTile::Edge;
     const unsigned quadrant = tile >> 6;
     if (tile <= limits[quadrant] || tile >= solid[quadrant]) return WaterTile::Dry;
     if ((tileset == 6 || tileset == 8) && tile == 0x8b) return WaterTile::SeaSurface;
@@ -156,7 +158,8 @@ inline WaterTile water_tile(int tileset, unsigned tile, const uint8_t *limits, c
 }
 
 inline uint32_t water_overlay(WaterTile tile, unsigned texel, int row, uint32_t body, uint32_t crest) {
-    if (tile == WaterTile::Dry || (tile == WaterTile::SeaSurface && row < 4)) return 0;
+    if (tile == WaterTile::Dry || (tile == WaterTile::SeaSurface && row < 4) ||
+        (tile == WaterTile::Edge && texel != 3)) return 0;
     if (tile == WaterTile::Wave) {
         if (!texel) return 0;
         return texel == 3 ? body : crest;

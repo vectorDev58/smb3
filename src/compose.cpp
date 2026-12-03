@@ -1350,7 +1350,8 @@ int compose_game(uint32_t *out, int width, int height, int native_x0, const uint
                     const int i = y * 16 + x;
                     const unsigned texel = terrain_texel(tile, tileset, chr_banks, x, y);
                     image.water[i] = smb3::water_overlay(material, texel, y, water_body, water_crest);
-                    image.pixels[i] = liquid ? 0 : pack_lava ?
+                    const bool water_texel = liquid || (material == smb3::WaterTile::Edge && image.water[i]);
+                    image.pixels[i] = water_texel ? 0 : pack_lava ?
                         smb3::dim(lava.at(surface ? lava_frame + x : x, (surface ? 32 : 48) + y), light) :
                         terrain_pixel(tile, texel, tileset, x, y, goal, frames);
                 }
