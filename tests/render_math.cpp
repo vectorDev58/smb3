@@ -410,6 +410,8 @@ int main() {
     assert(smb3::water_tile(14, 0xe2, ice_water, fortress_solid) == WaterTile::Edge);
     assert(smb3::water_tile(14, 0xee, ice_water, fortress_solid) == WaterTile::Edge);
     assert(smb3::water_tile(14, 0xef, ice_water, fortress_solid) == WaterTile::Dry);
+    assert(smb3::water_tile(3, 0xe8, ice_water, fortress_solid) == WaterTile::Edge);
+    assert(smb3::water_tile(3, 0xef, ice_water, fortress_solid) == WaterTile::Dry);
     assert(smb3::water_partition(0xa0, 0xa0, false) && smb3::water_partition(0xa0, 0x40, false));
     assert(!smb3::water_partition(0xa0, 0x40, true) && !smb3::water_partition(0xc0, 0x00, false));
     constexpr uint32_t water_body = 0x884386ca, water_crest = 0xbcdcf6ff;

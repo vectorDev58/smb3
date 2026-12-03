@@ -144,12 +144,13 @@ inline Image landscape_layer(const Backdrop &style, const uint8_t *hill_pattern,
 enum class WaterTile { Dry, Fill, Wave, SeaSurface, Submerged, Edge };
 
 inline WaterTile water_tile(int tileset, unsigned tile, const uint8_t *limits, const uint8_t *solid) {
-    // The underground water-edge metatiles include both solid ground and water texels.
-    if (tileset == 14 && tile >= 0xe2 && tile <= 0xee) return WaterTile::Edge;
+    // The hills and underground water-edge metatiles (submerged floors and slopes, as in 2-2 and 1-5)
+    // include both solid ground and water texels.
+    const bool hills = tileset == 3 || tileset == 14;
+    if (hills && tile >= 0xe2 && tile <= 0xee) return WaterTile::Edge;
     const unsigned quadrant = tile >> 6;
     if (tile <= limits[quadrant] || tile >= solid[quadrant]) return WaterTile::Dry;
     if ((tileset == 6 || tileset == 8) && tile == 0x8b) return WaterTile::SeaSurface;
-    const bool hills = tileset == 3 || tileset == 14;
     if ((hills && tile == 0xc2) || (tile >= 0xdb && tile <= 0xdd) || tile == 0xe0 || tile == 0xe1)
         return WaterTile::Wave;
     if (((tileset == 6 || tileset == 8) && tile == 0x8c) || (hills && tile == 0xc3) || tile == 0xde)
