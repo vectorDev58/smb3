@@ -573,16 +573,35 @@ unsigned tile_nes_color(const PlayerTiles &tiles, unsigned attributes, unsigned 
 }
 
 void paint_player(const PlayerArt &art, const PlayerTiles &tiles, const uint8_t *ram, int who, int width,
-                  const std::vector<uint8_t> &opaque) {
+                  const std::vector<uint8_t> &opaque, const uint8_t *pipe_cover = nullptr) {
     const auto colors = character_colors(who, smb3::reference_form(ram[0xed], ram[0xee]));
     const unsigned light = scenery_light(ram);
     const bool star = ram[0x553] || ram[0x555];
     const bool rainbow = settings.rainbow_star && ram[0x553]; // Player_StarInv
     const int rainbow_phase = static_cast<int>((cyc_cycle_count() / 29781) & 0xffffff) * 9;
+    const bool in_pipe = ram[0x571] && pipe_cover && pipe_cover[0] < 0xf0 &&
+        pipe_cover[1] == 0x77 && pipe_cover[2] == 0x20 && pipe_cover[5] == 0x77;
+    const bool vertical_pipe = ram[0x571] & 2;
+    int cover_start = 0, cover_end = 0;
+    if (in_pipe) {
+        // The ROM covers a 16 x 32 box. Extend that cover across the wider character art.
+        // The second mask row gives the top even when the first row starts offscreen.
+        cover_start = vertical_pipe ? pipe_cover[4] + 1 - 16 :
+            tiles.left[0] + smb3::unwrap(pipe_cover[3], tiles.oam[3]) - tiles.oam[3];
+        cover_end = cover_start + (vertical_pipe ? 32 : 16);
+    }
     for (int y = 0; y < 32; ++y)
         for (int x = 0; x < 32; ++x) {
             const int px = art.x + x, py = art.y + y;
             if (px < 0 || px >= width || py < 0 || py >= PlayfieldHeight || !(cyc_render_line_mask(py) & 0x10)) continue;
+            if (in_pipe) {
+                const int position = vertical_pipe ? py : px;
+                const int first = vertical_pipe ? art.bounds.top : art.bounds.left;
+                const int last = vertical_pipe ? art.bounds.bottom : art.bounds.right;
+                const bool before = position < cover_start && first < cover_start;
+                const bool after = position >= cover_end && last >= cover_end;
+                if (!before && !after) continue;
+            }
             const unsigned role = art.picture[(art.upside_down ? 31 - y : y) * 32 + (art.flip ? 31 - x : x)];
             if (!role) continue;
             const unsigned nes = tile_nes_color(tiles, art.attributes, role);
@@ -774,7 +793,7 @@ void draw_sprites(uint32_t *out, int width, int origin, const uint8_t *ram,
         const int top = tops[slot], left = origin + positions[slot];
         const bool is_player = !lead.poof && slot >= first + (lead.shoe ? 3 : 0) && slot < first + 6;
         if (is_player && replacement) {
-            if (slot == first + 5) paint_player(lead, lead_tiles, ram, lead_index, width, opaque);
+            if (slot == first + 5) paint_player(lead, lead_tiles, ram, lead_index, width, opaque, sprites_oam);
             continue;
         }
         const int h = cyc_render_line_sprite16(std::clamp(top, 0, Height - 1)) ? 16 : 8;
