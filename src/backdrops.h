@@ -19,6 +19,7 @@ struct Backdrop {
     unsigned sky_opacity = 142;
     unsigned hills_opacity = 116;
     int sky_frame_ticks = 0;
+    const char *cloud_overlay = nullptr;
 };
 
 inline Backdrop level_backdrop(int world, int tileset, int layout, int music, unsigned background, unsigned palette) {
@@ -65,8 +66,10 @@ inline Backdrop level_backdrop(int world, int tileset, int layout, int music, un
         if (palette == 5 || music == 0x50)
             return {nullptr, nullptr, 0xff151c24, 0xff151c24, false, Atmosphere::Clear, Scenery::Night};
         if (dark) return night_sky;
-        return {"Hills/AirshipHills.png", nullptr, 0xffacdce0, 0xffe5f5ee,
-                true, Atmosphere::Clear, Scenery::Night, Landform::Cloudbank, 135, 183};
+        Backdrop airship{"Hills/AirshipHills.png", nullptr, 0xffacdce0, 0xffe5f5ee,
+                         true, Atmosphere::Clear, Scenery::Night, Landform::Cloudbank, 135, 183};
+        airship.cloud_overlay = "Backgrounds/CloudOverlays/CloudOverlay.png";
+        return airship;
     }
     if (tileset == 4 || tileset == 13 || layout == 4 || layout == 13 || music == 0x09) {
         if (dark) return night_sky;

@@ -258,6 +258,11 @@ void backdrop(uint32_t *out, int width, int camera_left, int camera_y, const smb
                        vertical / 2 + far.height - PlayfieldHeight, 255);
         backdrop_layer(out, width, near, hills_offset, vertical + near.height - PlayfieldHeight, 255);
     }
+    if (style.cloud_overlay) {
+        const Image &clouds = image(style.cloud_overlay);
+        const int row = (clouds.height - PlayfieldHeight) / 2 + vertical / 6;
+        backdrop_layer(out, width, clouds, layer_offset(camera_left, width, 5), row, 220);
+    }
     ambient_particles(out, width, camera_left, tick, style.atmosphere);
 }
 
