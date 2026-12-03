@@ -142,7 +142,7 @@ def main():
         run(name, "--load-state", initial, "--frames", 650, "--input", controls,
             "--aspect", "fit", "--present-size", "1280x720", "--frame-log", out / f"{name}.bin",
             "--frame-log-frames", "450:649", "--present-out", out / f"{name}.png")
-        fired = False
+        fired = smoke_anchored = False
         for _, ram, cart in captures(out / f"{name}.bin"):
             if name == "bullet":
                 fired |= any(ram[0x661 + i] and ram[0x671 + i] == 0x78 and
@@ -150,8 +150,14 @@ def main():
             else:
                 fired |= any(cart[0x1fc6 + i] == 11 and projectile_metadata(cart, i)[0] < 16 and
                              projectile_metadata(cart, i)[0] * 256 + ram[0x5c9 + i] >= 256 for i in range(8))
+            mode = cart[0x1f9a]
+            if mode >= 3:  # The cannon smoke's world position travels with the poof slot.
+                x = (mode - 4) * 256 + cart[0x1fa3]
+                y = cart[0x1fa6] * 256 + cart[0x1fa9]
+                smoke_anchored |= abs(x - 0x170) <= 16 and abs(y - 0x190) <= 16
         assert fired, f"{name} did not fire in the widescreen margin"
-    print("Near/far collisions and Bullet Bill/cannonball emitters checked (assisted fixtures).", flush=True)
+        assert smoke_anchored, f"{name} smoke does not originate at the cannon"
+    print("Near/far collisions, cannon launches, and world-space smoke checked (assisted fixtures).", flush=True)
     fire_route = out / "fire-start.txt"
     fire_route.write_text(route.read_text().replace("69 NONE\n", "69 NONE\n69 HOLD 0746 02\n"), encoding="ascii")
     fire_state = out / "fire-start.cycstate"

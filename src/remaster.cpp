@@ -157,6 +157,8 @@ int projectile_hit(uint16_t) { return smb3::projectile_hit(cyc_cpu_ram()); }
 int update_player_projectile(uint16_t site) { return smb3::update_projectile(cyc_cpu_ram(), site, true, true); }
 int player_projectile_hit(uint16_t) { return smb3::player_projectile_hit(cyc_cpu_ram()); }
 int update_cannon(uint16_t site) { return smb3::update_cannon(cyc_cpu_ram(), site, true); }
+int cannon_smoke_spawn(uint16_t) { return smb3::cannon_smoke_spawn(cyc_cpu_ram()); }
+int cannon_smoke_drawn(uint16_t) { return smb3::cannon_smoke_drawn(cyc_cpu_ram()); }
 int actor_draw_start(uint16_t) {
     smb3::coop_object_begin(cyc_cpu_ram());
     return smb3::actor_drawing(cyc_cpu_ram(), true, true);

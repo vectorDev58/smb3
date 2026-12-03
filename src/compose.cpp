@@ -453,6 +453,7 @@ void update_screen_effects() {
     for (int i = 0; i < 4; ++i) // CoinPUp
         track(6 + i, cart[0x1fb2 + i], cart[0x1fba + i], cart[0x1fb6 + i], 0, -1, {{&block, 12}, {&hitters, 32}});
     for (int i = 0; i < 2; ++i) { // BrickBust: debris, or a poof at its upper Y
+        if (cart[0x1f9a + i] >= smb3::FirstCannonSmokeMode) continue; // Cannon smoke has exact sprite positions.
         const bool debris = cart[0x1f9a + i] == 2;
         track(10 + i, cart[0x1f9a + i], cart[0x1fa0 + i], debris ? -1 : cart[0x1f9d + i], cart[0x1fa6 + i],
               debris ? 0x4b : -1, {{&block, 12}, {&cannons, 32}, {&defeated, 24}, {&actors, 24}});
@@ -693,10 +694,14 @@ void draw_sprites(uint32_t *out, int width, int origin, const uint8_t *ram,
     const uint8_t *sprites_oam = oam();
     const int first = ram[0x58e] / 4; // Player_SprOff
     const int camera = ram[0x3ef] ? 0 : camera_x(ram);
+    const int camera_y = ram[0x542] * 256 + ram[0x543];
     const int player_x = smb3::unwrap(sprites_oam[first * 4 + 3], ram[0x75] * 256 + ram[0x90] - camera);
-    std::array<int, 64> positions;
+    std::array<int, 64> positions, tops;
     std::array<bool, 64> grouped{};
-    for (int slot = 0; slot < 64; ++slot) positions[slot] = sprites_oam[slot * 4 + 3];
+    for (int slot = 0; slot < 64; ++slot) {
+        positions[slot] = sprites_oam[slot * 4 + 3];
+        tops[slot] = sprites_oam[slot * 4] + 1;
+    }
     for (int slot = first; slot < std::min(first + 6, 64); ++slot) {
         positions[slot] = smb3::unwrap(positions[slot], player_x);
         grouped[slot] = true;
@@ -719,9 +724,12 @@ void draw_sprites(uint32_t *out, int width, int origin, const uint8_t *ram,
     }
     for (int slot = 0; slot < 64; ++slot) {
         const auto &extra = smb3::displayed_extra_sprites[slot];
-        if (width > 256 && !(slot >= first && slot < first + 6) &&
-            extra.y == sprites_oam[slot * 4] && extra.x == sprites_oam[slot * 4 + 3]) {
+        const bool anchored_y = extra.world_y != smb3::NoWorldY;
+        if ((width > NativeWidth || anchored_y) && !(slot >= first && slot < first + 6) &&
+            extra.y == sprites_oam[slot * 4] && extra.tile == sprites_oam[slot * 4 + 1] &&
+            extra.x == sprites_oam[slot * 4 + 3]) {
             positions[slot] = extra.world_x - camera;
+            if (anchored_y) tops[slot] = extra.world_y - camera_y + 1;
             grouped[slot] = true;
         }
     }
@@ -758,14 +766,14 @@ void draw_sprites(uint32_t *out, int width, int origin, const uint8_t *ram,
     // The ROM still controls timing, visibility and priority for every character.
     for (int slot = 63; slot >= 0; --slot) {
         const uint8_t *sprite = sprites_oam + slot * 4;
-        const int top = sprite[0] + 1, left = origin + positions[slot];
+        const int top = tops[slot], left = origin + positions[slot];
         const bool is_player = !lead.poof && slot >= first + (lead.shoe ? 3 : 0) && slot < first + 6;
         if (is_player && replacement) {
             if (slot == first + 5) paint_player(lead, lead_tiles, ram, lead_index, width, opaque);
             continue;
         }
-        const int h = cyc_render_line_sprite16(std::min(top, Height - 1)) ? 16 : 8;
-        for (int y = 0; y < h && y + top < PlayfieldHeight; ++y) {
+        const int h = cyc_render_line_sprite16(std::clamp(top, 0, Height - 1)) ? 16 : 8;
+        for (int y = std::max(0, -top); y < h && y + top < PlayfieldHeight; ++y) {
             const int py = top + y;
             if (!(cyc_render_line_mask(py) & 0x10)) continue;
             const auto row = sprite_row(sprite, y);
@@ -1413,7 +1421,10 @@ int compose_game(uint32_t *out, int width, int height, int native_x0, const uint
         // The king's dialogue, the princess's letter and other scenes write text straight to the
         // nametable. Keep the PPU's picture wherever it no longer matches the room data. The NES
         // edge columns are skipped: they hold the column being streamed in.
-        for (int y = 0; y < water_line; ++y) {
+        // Airship cannons update the room data. The NES nametable can alias their pose 256 pixels away.
+        const bool wide_airship = width > NativeWidth && tileset == 10 && (ram[0x5fc] & 1);
+        const int overlay_rows = wide_airship ? 0 : water_line;
+        for (int y = 0; y < overlay_rows; ++y) {
             const int raster_y = cyc_render_line_scroll_y(y), scroll = cyc_render_line_scroll_x(y);
             if (raster_y >= LevelRows * 16 || ((scroll - camera) & 255)) continue; // Rows a raster split moved.
             const uint16_t row = (raster_y >= Height ? 0x2800 : 0x2000) + raster_y % Height / 8 * 32;

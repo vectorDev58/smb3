@@ -5,7 +5,8 @@
 #include "cyc_video.h"
 
 namespace smb3 {
-struct ExtraSprite { int world_x = 0; uint8_t x = 0, y = 0xff; };
+constexpr int NoWorldY = -65536;
+struct ExtraSprite { int world_x = 0; uint8_t x = 0, y = 0xff, tile = 0; int world_y = NoWorldY; };
 inline std::array<ExtraSprite, 64> extra_sprites{}, displayed_extra_sprites{};
 inline std::array<uint8_t, 256> actor_sprites_before{};
 inline int drawing_actor = -1;
@@ -15,6 +16,9 @@ inline bool updating_projectile = false;
 inline bool updating_player_projectile = false;
 inline int collision_world = 0, collision_screen = 0;
 constexpr uint16_t SpecialId = 0x7fc6;
+constexpr int CannonSmokePageBias = 4, FirstCannonSmokeMode = CannonSmokePageBias - 1;
+constexpr uint16_t BrickBustMode = 0x7f9a;
+constexpr uint16_t SmokeWorldXLow = 0x7fa3, SmokeWorldYHigh = 0x7fa6, SmokeWorldYLow = 0x7fa9;
 // Cart RAM persists in states. Preserve the low chest-history bits that the ROM reads.
 inline unsigned projectile_bits(int start, int count, int replacement = -1) {
     unsigned value = 0;
@@ -178,7 +182,7 @@ inline int actor_drawing(const uint8_t *ram, bool enabled, bool begin) {
         for (int sprite = 0; sprite < 64; ++sprite) {
             const uint8_t *current = ram + 0x200 + sprite * 4;
             if (current[0] >= 192 || std::equal(current, current + 4, actor_sprites_before.data() + sprite * 4)) continue;
-            extra_sprites[sprite] = {camera + unwrap(current[3], world - camera), current[3], current[0]};
+            extra_sprites[sprite] = {camera + unwrap(current[3], world - camera), current[3], current[0], current[1]};
         }
         const int index = ram[0x659 + actor];
         if (drawing_active && !ram[0x661 + actor] && index < 48) {
@@ -344,7 +348,7 @@ inline int update_projectile(const uint8_t *ram, uint16_t site, bool enabled, bo
         if (current[0] >= 192 || std::equal(current, current + 4, before.data() + sprite * 4)) continue;
         const int x = local_camera + unwrap(current[3], world - local_camera);
         const uint8_t screen_x = uint8_t(x - camera);
-        extra_sprites[sprite] = {x, screen_x, current[0]};
+        extra_sprites[sprite] = {x, screen_x, current[0], current[1]};
         cyc_mod_poke(0x203 + sprite * 4, screen_x);
     }
     return 1;
@@ -379,5 +383,46 @@ inline int update_cannon(const uint8_t *ram, uint16_t site, bool enabled) {
             projectile_tag(i, world & 255);
         }
     return 1;
+}
+
+inline int cannon_smoke_spawn(const uint8_t *ram) {
+    if (!wide_level(ram, true)) return 0;
+    CycModRegs registers{};
+    cyc_mod_regs(&registers);
+    const int slot = registers.x;
+    if (slot >= 8) return 0;
+    const int cannon_x = cyc_mod_peek(0x7a2d + slot) * 256 + cyc_mod_peek(0x7a35 + slot);
+    const int cannon_y = cyc_mod_peek(0x7a1d + slot) * 256 + cyc_mod_peek(0x7a25 + slot);
+    const int x = unwrap(cyc_mod_peek(0x7fa0) + ram[0xfd], cannon_x);
+    const int y = unwrap(cyc_mod_peek(0x7f9d) + ram[0x543], cannon_y);
+    // The ROM draws modes above 2 as poofs and copies the debris fields when moving slots.
+    cyc_mod_poke(BrickBustMode, CannonSmokePageBias + (x - uint8_t(x)) / 256);
+    cyc_mod_poke(SmokeWorldXLow, uint8_t(x));
+    cyc_mod_poke(SmokeWorldYHigh, uint16_t(y) >> 8);
+    cyc_mod_poke(SmokeWorldYLow, uint8_t(y));
+    return 0;
+}
+
+inline int cannon_smoke_drawn(const uint8_t *ram) {
+    if (cyc_mod_isolated()) return 0;
+    const int effect = ram[0xcd]; // BrickBust slot saved before drawing.
+    if (effect >= 2) return 0;
+    CycModRegs registers{};
+    cyc_mod_regs(&registers);
+    const int first = registers.y / 4;
+    if (first + 1 >= int(extra_sprites.size())) return 0;
+    const int mode = cyc_mod_peek(BrickBustMode + effect);
+    if (mode < FirstCannonSmokeMode) {
+        extra_sprites[first] = {};
+        extra_sprites[first + 1] = {};
+        return 0;
+    }
+    const int x = (mode - CannonSmokePageBias) * 256 + cyc_mod_peek(SmokeWorldXLow + effect);
+    const int y = int16_t(cyc_mod_peek(SmokeWorldYHigh + effect) * 256 + cyc_mod_peek(SmokeWorldYLow + effect));
+    for (int half = 0; half < 2; ++half) {
+        const uint8_t *sprite = ram + 0x200 + (first + half) * 4;
+        extra_sprites[first + half] = {x + half * 8, sprite[3], sprite[0], sprite[1], y};
+    }
+    return 0;
 }
 }

@@ -80,6 +80,18 @@ addr = 0xBB81
 bytes = "BD 15 7A F0 FA 48 BD E3 06"
 
 [[mod_function_hook]]
+id = "smb3.wide-cannon-smoke-spawn"
+callback = "cannon_smoke_spawn"
+addr = 0xBEDA
+bytes = "A9 1F 8D AC 7F 60 60 20 BD E3"
+
+[[mod_function_hook]]
+id = "smb3.wide-cannon-smoke-drawn"
+callback = "cannon_smoke_drawn"
+addr = 0xADA5
+bytes = "A6 CD 60 49 4F 4D 4F 03 43 03"
+
+[[mod_function_hook]]
 id = "smb3.wide-actor-draw-start"
 callback = "actor_draw_start"
 addr = 0xC9C2
