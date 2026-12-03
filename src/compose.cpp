@@ -486,6 +486,15 @@ void place_screen_effects(std::array<int, 64> &positions, std::array<bool, 64> &
     }
 }
 
+struct WandGrip { unsigned frame; int x, y; };
+
+WandGrip wand_grip(unsigned form, int who) {
+    // Use the hand in the Campaign jump pose. The frog suit holds its hand forward.
+    if (!form) return {0x40, who == 3 ? 23 : 22, 17};
+    if (form == 4) return {0x17, who == 2 ? 23 : 24, 21};
+    return {0x06, who == 3 ? 24 : 22, who == 1 ? 2 : 7};
+}
+
 // The character art that takes the place of one player's tiles; empty when the ROM's tiles stay.
 struct PlayerArt {
     smb3::Sprite picture{};
@@ -497,7 +506,7 @@ struct PlayerArt {
 };
 
 // ram: the player's own variables (the co-op partner's are swapped into a copy).
-PlayerArt player_art(const uint8_t *ram, int who, const PlayerTiles &tiles) {
+PlayerArt player_art(const uint8_t *ram, int who, const PlayerTiles &tiles, bool holding_wand = false) {
     PlayerArt art;
     const PlayerBounds player = art.bounds = tile_bounds(tiles);
     const unsigned frame = ram[0xee];
@@ -507,6 +516,17 @@ PlayerArt player_art(const uint8_t *ram, int who, const PlayerTiles &tiles) {
     const unsigned form = smb3::reference_form(ram[0xed], frame);
     const bool water = ram[0x575] != 0;
     smb3::Sprite &reference = art.picture;
+    const uint8_t player_attr = tiles.oam[2];
+    art.attributes = shoe ? tiles.oam[3 * 4 + 2] : player_attr;
+    art.flip = !(art.attributes & 0x40);
+    const int lower_row = tiles.top(0);
+    art.x = tiles.left[0] - 8;
+    art.y = shoe ? player.bottom + 1 - 32 : lower_row < PlayfieldHeight ? lower_row - 16 : tiles.top(3);
+    if (holding_wand) {
+        if (who != 0 && player.visible() && !poof)
+            reference = smb3::campaign_sprite(player_sheet(who, "Campaign.png"), form, wand_grip(form, who).frame);
+        return art;
+    }
     if (who != 0 && player.visible() && !poof && frame != 0x1e) {
         const bool airborne = ram[0xd8] != 0;
         const bool attacking = (form == 3 || form == 5) ? ram[0x517] != 0 : ram[0x513] != 0;
@@ -525,12 +545,6 @@ PlayerArt player_art(const uint8_t *ram, int who, const PlayerTiles &tiles) {
                 reference = player_sprite(who, form, smb3::reference_cell(form, frame, ram[0xbd] != 0, water));
         }
     }
-    const uint8_t player_attr = tiles.oam[2];
-    art.attributes = shoe ? tiles.oam[3 * 4 + 2] : player_attr;
-    art.flip = !(art.attributes & 0x40);
-    const int lower_row = tiles.top(0);
-    art.x = tiles.left[0] - 8;
-    art.y = shoe ? player.bottom + 1 - 32 : lower_row < PlayfieldHeight ? lower_row - 16 : tiles.top(3);
     if (who == 1 && player.visible() && !smb3::sprite_visible(reference) && !poof &&
         !spinning && !shoe && frame != 0x1e && player.right - player.left < 28 &&
         player.bottom - player.top < 32) {
@@ -761,8 +775,25 @@ void draw_sprites(uint32_t *out, int width, int origin, const uint8_t *ram,
         place_screen_effects(positions, grouped);
     PlayerTiles lead_tiles{sprites_oam + std::min(first, 58) * 4};
     for (int slot = 0; slot < 6; ++slot) lead_tiles.left[slot] = origin + positions[std::min(first, 58) + slot];
-    const PlayerArt lead = first <= 58 ? player_art(ram, lead_index, lead_tiles) : PlayerArt{};
+    const bool holding_wand = ram[0x70a] == 10 && ram[0x7bd] >= 3 && ram[0x7bd] <= 7; // Level_GetWandState
+    const PlayerArt lead = first <= 58 ? player_art(ram, lead_index, lead_tiles, holding_wand) : PlayerArt{};
     const bool replacement = lead.visible();
+    if (holding_wand && replacement) {
+        const auto grip = wand_grip(smb3::reference_form(ram[0xed], ram[0xee]), lead_index);
+        const int hand_x = lead.x + (lead.flip ? 31 - grip.x : grip.x);
+        for (int slot = 0; slot < 63; ++slot) {
+            const uint8_t *left = sprites_oam + slot * 4;
+            const uint8_t *right = left + 4;
+            // The held wand is two mirrored $99 tiles with the same cycling palette.
+            if (left[0] >= 0xef || left[0] != right[0] || left[1] != 0x99 || right[1] != 0x99 ||
+                left[2] > 3 || right[2] != (left[2] | 0x40) || right[3] != uint8_t(left[3] + 8)) continue;
+            positions[slot] = hand_x - origin - (lead.flip ? 8 : 7);
+            positions[slot + 1] = positions[slot] + 8;
+            tops[slot] = tops[slot + 1] = lead.y + grip.y - 14;
+            grouped[slot] = grouped[slot + 1] = true;
+            break;
+        }
+    }
     const bool rainbow = settings.rainbow_star && ram[0x553]; // Player_StarInv
     const int rainbow_phase = static_cast<int>((cyc_cycle_count() / 29781) & 0xffffff) * 9;
     // The co-op partner, from the sprites its own Player_Update drew, behind everything else.
