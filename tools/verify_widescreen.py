@@ -119,16 +119,21 @@ def main():
     assert all(abs(b[1] - a[1]) <= 4 for a, b in zip(shots, shots[1:]) if b[0] == a[0] + 1)
     print("Piranha attack crosses 256 without vanishing; interpreter and save/load match.", flush=True)
 
-    for name, world_high, expected_hit in (("distant-hit", 1, False), ("near-hit", 0, True)):
-        controls = out / f"{name}.txt"
-        patches = projectile_metadata(checkpoint_cart, 3, world_high | (5 << 5))
-        controls.write_text("626 HOLD 05CC 18\n626 HOLD 05C2 90\n626 HOLD 7FD8 01\n626 HOLD 7FC9 05\n" +
-                            "".join(f"626 HOLD {address:04X} {value:02X}\n" for address, value in patches.items()), encoding="ascii")
-        run(name, "--load-state", out / "attacks.cycstate", "--frames", 635, "--input", controls,
-            "--aspect", "fit", "--present-size", "1280x720", "--frame-log", out / f"{name}.bin",
-            "--frame-log-frames", "634:634")
-        _, ram, _ = next(captures(out / f"{name}.bin"))
-        assert bool(ram[0xf1]) == expected_hit, f"Wrong collision in {name}"
+    # Both positions share the same low X byte. Cannonballs use a separate collision routine.
+    for projectile, kind in (("piranha", 5), ("cannonball", 11)):
+        for distance, world_high in (("distant", 1), ("near", 0)):
+            name = f"{projectile}-{distance}-hit"
+            controls = out / f"{name}.txt"
+            patches = projectile_metadata(checkpoint_cart, 3, world_high | (kind << 5))
+            controls.write_text("626 HOLD 05CC 18\n626 HOLD 05C2 90\n626 HOLD 7FD8 01\n"
+                                f"626 HOLD 7FC9 {kind:02X}\n" +
+                                "".join(f"626 HOLD {address:04X} {value:02X}\n" for address, value in patches.items()),
+                                encoding="ascii")
+            run(name, "--load-state", out / "attacks.cycstate", "--frames", 635, "--input", controls,
+                "--aspect", "fit", "--present-size", "1280x720", "--frame-log", out / f"{name}.bin",
+                "--frame-log-frames", "634:634")
+            _, ram, _ = next(captures(out / f"{name}.bin"))
+            assert bool(ram[0xf1]) == (distance == "near"), f"Wrong collision in {name}"
 
     # Assisted QA: both emitters are placed outside the NES frame in the same room.
     for name, kind in (("bullet", 0xbc), ("cannonball", 0xc2)):

@@ -54,6 +54,13 @@ callback = "projectile_hit"
 addr = 0xB7D1
 bytes = "8A 18 65 15 4A 90 4E A0 00"
 
+# Cannonballs draw first, then use their own collision routine.
+[[mod_function_hook]]
+id = "smb3.wide-cannonball-hit"
+callback = "projectile_hit"
+addr = 0xB3F3
+bytes = "BD BF 05 38 E5 A2 38 F9 A4 B3 D9 A6 B3"
+
 [[mod_function_hook]]
 id = "smb3.wide-player-projectile"
 callback = "update_player_projectile"
