@@ -117,6 +117,21 @@ inline int shell_block_boundary(const uint8_t *ram, bool enabled) {
     return 0;
 }
 
+// The Fire Snake's tail hurts when its eight-bit screen X ($01) lands within 16 pixels of
+// Player_SpriteX; a snake kept alive about 256 pixels away would wrap onto the player.
+inline int fire_snake_tail_boundary(const uint8_t *ram, bool enabled) {
+    const int slot = ram[0xcd];
+    if (!wide_level(ram, enabled) || slot >= 8) return 0;
+    const int camera = ram[0x12] * 256 + ram[0xfd];
+    const int tail = unwrap(ram[1], ram[0x76 + slot] * 256 + ram[0x91 + slot] - camera);
+    if (std::abs(tail + 4 - (ram[0x75] * 256 + ram[0x90] - camera)) < 128) return 0;
+    CycModRegs registers{};
+    cyc_mod_regs(&registers);
+    registers.a = 255; // Outside the ROM's 16-pixel window: no hit.
+    cyc_mod_set_regs(&registers);
+    return 0;
+}
+
 inline int player_crush_boundary(const uint8_t *ram, bool enabled) {
     if (!wide_level(ram, enabled)) return 0;
     CycModRegs registers{};

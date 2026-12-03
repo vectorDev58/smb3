@@ -216,6 +216,15 @@ def main():
                for i in range(5)), "It does not reactivate after leaving the area and coming back"
     print("Shells: hit, real distance and brick at 256; visible enemy kept (assisted QA).", flush=True)
 
+    # A Fire Snake 252 pixels to Mario's right shares the low X byte of one beside him.
+    snake = ("450 POKE 0661-0668 00\n450 HOLD 7B10-7B3F 80\n450 POKE 0674 59\n450 POKE 0664 01\n"
+             "450 POKE 065C FF\n450 POKE 008B 01\n450 POKE 00A6 80\n450 POKE 0079 {:02X}\n450 POKE 0094 {:02X}\n")
+    burned = fixture("snake-near", snake.format(0x00, 0x1c), frames=490)
+    assert any(ram[0xf1] for _, ram, _ in burned), "The Fire Snake beside Mario does not hurt him"
+    distant = fixture("snake-far", snake.format(0x01, 0x14), frames=490)
+    assert not any(ram[0xf1] for _, ram, _ in distant), "A Fire Snake 252 pixels away hurts Mario"
+    print("Fire Snake: its tail hurts at the real distance, not through the 256 wrap (assisted QA).", flush=True)
+
     # Co-op: controller 2 runs the partner through the ROM's own player and object code.
     stomp = "450 2:RIGHT\n530 2:RIGHT+A\n544 2:RIGHT\n"
     stomped = fixture("coop-stomp", stomp, frames=600, extra=("--coop", "--hash-out", out / "coop-stomp.hash"))

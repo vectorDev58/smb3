@@ -127,6 +127,13 @@ callback = "shell_block_boundary"
 addr = 0xCCA0
 bytes = "B4 BE 10 06 C9 06 90 3A B0 04 C9 E4 B0 34"
 
+# The Fire Snake's tail compares its eight-bit screen X with Player_SpriteX.
+[[mod_function_hook]]
+id = "smb3.wide-fire-snake-tail"
+callback = "fire_snake_tail_boundary"
+addr = 0xBD49
+bytes = "C9 10 B0 13 AD 53 05 D0 0E 0D F1 00"
+
 [[mod_function_hook]]
 id = "smb3.wide-player-crush"
 callback = "player_crush_boundary"

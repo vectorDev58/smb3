@@ -182,6 +182,7 @@ int actor_keep_visible(uint16_t) { return smb3::keep_visible_actor(cyc_cpu_ram()
 int remember_collision_box(uint16_t) { return smb3::remember_collision_box(cyc_cpu_ram(), true); }
 int intersect_world_boxes(uint16_t site) { return smb3::intersect_world_boxes(cyc_cpu_ram(), site, true); }
 int shell_block_boundary(uint16_t) { return smb3::shell_block_boundary(cyc_cpu_ram(), true); }
+int fire_snake_tail_boundary(uint16_t) { return smb3::fire_snake_tail_boundary(cyc_cpu_ram(), true); }
 int player_crush_boundary(uint16_t) {
     return smb3::coop_spare_partner() ? 0 : smb3::player_crush_boundary(cyc_cpu_ram(), true);
 }
