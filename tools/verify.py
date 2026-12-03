@@ -2,6 +2,7 @@
 """Local ROM-required gameplay, state and execution-parity checks."""
 import hashlib
 import json
+from math import cos, hypot, sin, tau
 from pathlib import Path
 import re
 import struct
@@ -30,19 +31,52 @@ def check_audio_volumes(route, out, run, reference):
                    "--wav-out", out / f"{name}.wav", "--hash-out", hashes])
         assert hashes.read_bytes() == reference, f"{name} changed gameplay"
 
-    def audible(name, first, last):
+    def audio_window(name, first, last):
         with wave.open(str(out / f"{name}.wav"), "rb") as audio:
             start = audio.getnframes() * first // 600
             end = audio.getnframes() * last // 600
             assert end > start
             audio.setpos(start)
-            return any(audio.readframes(end - start))
+            return audio.getframerate(), audio.readframes(end - start)
+
+    def audible(name, first, last):
+        return any(audio_window(name, first, last)[1])
 
     # The level entrance chime plays before the music in 1-1 starts.
     assert audible("effects-only", 380, 420) and not audible("music-only", 380, 420)
     assert audible("music-only", 555, 590) and not audible("effects-only", 555, 590)
     assert not audible("muted", 0, 600)
     print("Audio: separate controls isolate the entrance chime and level music without changing gameplay.", flush=True)
+
+    # Replay the same route without pressing A at frame 450. Both runs play the level song.
+    no_jump = out / "first-level-no-jump.txt"
+    input_steps = route.read_text(encoding="ascii")
+    assert "\n450 RIGHT+B+A\n" in input_steps, "The 1-1 route no longer has the expected jump"
+    no_jump.write_text(input_steps.replace("\n450 RIGHT+B+A\n", "\n450 RIGHT+B\n"), encoding="ascii")
+    run("music-without-jump", ["--frames", 600, "--input", no_jump, "--music-volume", 100,
+                               "--effects-volume", 0, "--wav-out", out / "music-without-jump.wav"])
+
+    first, last = 460, 464
+    _, jump_pcm = audio_window("effects-only", first, last)
+    jump = struct.unpack(f"<{len(jump_pcm) // 2}h", jump_pcm)
+    assert sum(s * s for s in jump) > len(jump) * 25**2, "No jump effect during the music comparison"
+
+    def music_voice(name):
+        rate, pcm = audio_window(name, first, last)
+        count = len(pcm) // 2
+        # Measure the note on the pulse voice that the original jump interrupts.
+        # The window tolerates sub-sample phase differences without ignoring a missing note.
+        samples = [sample * (1 - cos(tau * i / count))
+                   for i, sample in enumerate(struct.unpack(f"<{count}h", pcm))]
+        phase = tau * 490 / rate
+        return hypot(sum(sample * cos(phase * i) for i, sample in enumerate(samples)),
+                     sum(sample * sin(phase * i) for i, sample in enumerate(samples))) / count
+
+    clean_voice = music_voice("music-without-jump")
+    assert clean_voice > 60, "The expected music note is missing from the control run"
+    assert abs(music_voice("music-only") - clean_voice) < clean_voice * 0.15, (
+        "The jump sound interrupted an instrument in the music")
+    print("Audio: the music voice continues while the jump effect plays.", flush=True)
 
 
 def main():

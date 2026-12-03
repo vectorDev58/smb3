@@ -6,6 +6,7 @@
 #include "compose.h"
 #include "ui_language.h"
 #include "settings.h"
+#include "sound_driver.h"
 #include "ui_host.h"
 #include "cyc_core.h"
 #include "cyc_host_extras.h"
@@ -138,9 +139,9 @@ int practice_enter_level(uint16_t) {
 }
 #endif
 
-// The PRG0 sound driver processes effects first, followed by the music tracks.
-int audio_effects_begin(uint16_t) { smb3_audio_effect_writes(true); return 0; }
-int audio_effects_end(uint16_t) { smb3_audio_effect_writes(false); return 0; }
+using smb3::audio_effects_begin;
+using smb3::audio_music_begin;
+using smb3::audio_update_end;
 
 int actor_visibility(uint16_t) { return smb3::wide_visibility(cyc_cpu_ram(), true); }
 int actor_spawning(uint16_t) {
@@ -200,7 +201,8 @@ const bool HooksRegistered = [] {
         if (!nes_mod_register_function_entry_plugin(hook.id, hook.address, hook.callback)) return false;
     return nes_mod_register_savestate_hook("smb3.coop", smb3::coop_save, smb3::coop_load) &&
         nes_mod_register_savestate_hook("smb3.audio-routing", smb3_audio_save_routing, smb3_audio_load_routing) &&
-        nes_mod_register_savestate_validator("smb3.audio-routing", smb3_audio_validate_routing);
+        nes_mod_register_savestate_validator("smb3.audio-routing", smb3_audio_validate_routing) &&
+        smb3::register_music_state();
 }();
 
 void state_loaded(void *) {
@@ -306,6 +308,7 @@ void filter_pause_audio(void *, int16_t *samples, size_t count) {
 
 void power_on(void *) {
     smb3_audio_reset_routing();
+    smb3::reset_music_driver();
     invalidate_frame_snapshot();
 #ifdef CYC_WITH_RECOMP_UI
     release_pause();

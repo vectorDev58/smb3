@@ -93,7 +93,7 @@ target_include_directories(smb3 PRIVATE "${sha256_dir}" "${CMAKE_SOURCE_DIR}/.de
 if(NESRECOMP_HEADLESS OR NOT NESRECOMP_CYC_RECOMP_UI_ROOT)
     target_sources(smb3 PRIVATE "${sha256_dir}/sha256.c")
 endif()
-target_sources(smb3 PRIVATE src/compose.cpp src/coop.cpp src/frontend.cpp src/settings.cpp)
+target_sources(smb3 PRIVATE src/compose.cpp src/coop.cpp src/frontend.cpp src/settings.cpp src/sound_driver.cpp)
 target_compile_features(smb3 PRIVATE cxx_std_17)
 if(MSVC)
     target_compile_options(smb3 PRIVATE /utf-8)

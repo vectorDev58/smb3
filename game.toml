@@ -14,13 +14,13 @@ bytes = "A9 FF 8D 17 40 AD F7 04 D0 0D AD E7 04 D0"
 
 [[mod_function_hook]]
 id = "smb3.audio-music-begin"
-callback = "audio_effects_end"
+callback = "audio_music_begin"
 addr = 0xA084
 bytes = "20 4F E3 A9 00 8D F5 04 8D F4 04 A9 00 8D"
 
 [[mod_function_hook]]
 id = "smb3.audio-update-end"
-callback = "audio_effects_end"
+callback = "audio_update_end"
 addr = 0xA08F
 bytes = "A9 00 8D F1 04 8D F2 04 8D F3 04 8D F6 04"
 
