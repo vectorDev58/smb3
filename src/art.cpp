@@ -244,7 +244,7 @@ bool export_assets(const char *directory) {
         std::error_code error;
         std::filesystem::create_directories(path.parent_path(), error);
         if (error || !write_png(path, art_cache.images[name])) {
-            std::fprintf(stderr, "Could not write %s\n", path.string().c_str());
+            std::fprintf(stderr, "Could not write %s\n", path.u8string().c_str());
             return false;
         }
         std::printf("%s\n", name.c_str());
@@ -282,6 +282,8 @@ static bool install_assets_zip(const std::filesystem::path &zip, const std::file
     const unsigned count = little16(&data[end + 10]);
     size_t at = little32(&data[end + 16]);
     bool credits = false, sprites = false;
+    // Entries may share one local file, so each 16 MiB limit alone does not bound what gets written.
+    uint64_t unpacked = 0;
     for (unsigned entry = 0; entry < count; ++entry) {
         if (at + 46 > data.size() || little32(&data[at]) != 0x02014b50) return fail();
         const unsigned method = little16(&data[at + 10]), name_length = little16(&data[at + 28]);
@@ -293,7 +295,8 @@ static bool install_assets_zip(const std::filesystem::path &zip, const std::file
         if (name.empty() || name.back() == '/') continue; // A folder
         const bool known = credits_page(name) || !name.rfind("Sprites/", 0) || !name.rfind("credits/", 0);
         if (!known || name.find("..") != std::string::npos || name.find_first_of("\\:") != std::string::npos ||
-            size > (16u << 20) || local + 30 > data.size() || little32(&data[local]) != 0x04034b50) return fail();
+            size > (16u << 20) || (unpacked += size) > (256u << 20) || local + 30 > data.size() ||
+            little32(&data[local]) != 0x04034b50) return fail();
         const size_t start = local + 30 + little16(&data[local + 26]) + little16(&data[local + 28]);
         if (start + packed > data.size()) return fail();
         std::vector<uint8_t> file;
