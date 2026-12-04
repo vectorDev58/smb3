@@ -1,4 +1,5 @@
 import hashlib
+import re
 from pathlib import Path
 import sys
 import tempfile
@@ -249,6 +250,51 @@ class HookTableTests(unittest.TestCase):
                 (root / "game.toml").write_text(content)
                 with self.assertRaisesRegex(ValueError, message):
                     runtime_hooks.write_hook_tables(root / "game.toml", root / "sites", root / "callbacks")
+
+
+class UiTextTests(unittest.TestCase):
+    """frontend.cpp translates NESRecomp's and recomp-ui's menus by their exact English text."""
+
+    STRING = r'"((?:[^"\\]|\\.)*)"'
+    TABLES = ("const char *ui_label(", "const char *ui_description(", "const char *label_for(")
+
+    def setUp(self):
+        self.frontend = (smb3.ROOT / "src/frontend.cpp").read_text(encoding="utf-8")
+
+    def table_rows(self):
+        """(English key, English, Spanish) for every row of the lookup tables, and the source without them."""
+        rows, rest = [], self.frontend
+        row = re.compile(r"\{\s*" + r"\s*,\s*".join([self.STRING] * 2) + r"(?:\s*,\s*" + self.STRING + r")?\s*\}")
+        for start in self.TABLES:
+            begin = self.frontend.index(start)
+            body = self.frontend[begin:self.frontend.index("\n}\n", begin)]
+            rest = rest.replace(body, "")
+            for key, second, third in row.findall(body):
+                rows.append((key, second, third) if third else (key, key, second))
+        self.assertGreater(len(rows), 100)
+        return rows, rest
+
+    @unittest.skipUnless((smb3.ROOT / ".deps/nesrecomp/runner").is_dir(), "the dependencies are not checked out")
+    def test_every_translated_key_still_exists(self):
+        rows, rest = self.table_rows()
+        texts = [rest]
+        for root in ("src", ".deps/nesrecomp/runner", ".deps/recomp-ui/src"):
+            texts += [path.read_text(encoding="utf-8", errors="ignore") for path in (smb3.ROOT / root).rglob("*")
+                      if path.suffix in {".c", ".cpp", ".h", ".inc"} and path.name != "frontend.cpp"]
+        sources = "\n".join(texts)
+        missing = sorted({key for key, _, _ in rows if f'"{key}"' not in sources})
+        self.assertEqual(missing, [], "These texts changed in the engine: update their translations")
+
+    def test_translations_keep_the_format_specifiers(self):
+        rows, _ = self.table_rows()
+        calls = re.findall(r"smb3_text\(\s*" + self.STRING + r"\s*,\s*" + self.STRING + r"\s*\)",
+                           "\n".join(path.read_text(encoding="utf-8") for path in (smb3.ROOT / "src").iterdir()
+                                     if path.suffix in {".c", ".cpp", ".h"}))
+        self.assertGreater(len(calls), 50)
+        specifier = re.compile(r"%[-+ #0]*\d*(?:\.\d+)?[a-zA-Z%]")
+        for english, spanish in [(english, spanish) for _, english, spanish in rows] + calls:
+            with self.subTest(text=english):
+                self.assertEqual(specifier.findall(spanish), specifier.findall(english))
 
 
 class MemoryLogTests(unittest.TestCase):
