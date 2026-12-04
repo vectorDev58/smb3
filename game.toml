@@ -134,6 +134,20 @@ callback = "fire_snake_tail_boundary"
 addr = 0xBD49
 bytes = "C9 10 B0 13 AD 53 05 D0 0E 0D F1 00"
 
+# The rotating ball platforms ($90-$93, bank 5) hide each ball off the NES camera's page...
+[[mod_function_hook]]
+id = "smb3.wide-ball-platform-visibility"
+callback = "ball_platform_visibility"
+addr = 0xB596
+bytes = "A9 00 85 0C 85 0A A5 01 18 65 03 18 65 05"
+
+# ...and carry the player when its eight-bit screen X lines up with a ball's sprite X.
+[[mod_function_hook]]
+id = "smb3.wide-ball-platform-contact"
+callback = "ball_platform_contact"
+addr = 0xB2BC
+bytes = "C9 09 90 06 A4 00 88 10 BD 60"
+
 [[mod_function_hook]]
 id = "smb3.wide-player-crush"
 callback = "player_crush_boundary"

@@ -41,11 +41,11 @@ enum class AirbornePose {
 };
 
 inline AirbornePose airborne_pose(unsigned form, unsigned frame, bool airborne, bool water, bool rising, bool attacking) {
-    if (!airborne) return AirbornePose::None;
-    // Fire and Hammer use the swim frames when throwing in mid-air, including underwater.
+    // Underwater the ROM keeps the swim strokes while throwing, so the character keeps swimming too.
+    if (!airborne || water) return AirbornePose::None;
+    // Fire and Hammer use the swim frames when throwing in mid-air.
     if ((form == 2 || form == 6) && attacking && frame >= 0x34 && frame <= 0x36)
         return frame == 0x36 ? AirbornePose::ThrowReady : AirbornePose::ThrowRelease;
-    if (water) return AirbornePose::None;
     if (form == 3 || form == 5) {
         // These frame numbers are shared with swimming and, for $09, the tail attack.
         if (frame >= 0x36 && frame <= 0x38)

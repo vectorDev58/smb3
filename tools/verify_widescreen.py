@@ -216,6 +216,16 @@ def main():
                for i in range(5)), "It does not reactivate after leaving the area and coming back"
     print("Shells: hit, real distance and brick at 256; visible enemy kept (assisted QA).", flush=True)
 
+    # With all five slots taken, a Goomba whose origin (X 400) is on screen must not pop in when one frees.
+    crowded = fixture("actor-crowded", "450 POKE 0661-0668 00\n450 HOLD 7B10-7B3F 80\n450 UNHOLD 7B12\n"
+        "450 POKE 7B12 00\n450 POKE 7B47 72\n450 POKE 7B48 19\n450 POKE 7B49 18\n450 POKE 0671-0675 72\n"
+        "450 POKE 0659-065D FF\n450 POKE 0076-007A 01\n450 POKE 0091-0095 40\n450 POKE 0088-008C 01\n"
+        "450 POKE 00A3-00A7 80\n450 HOLD 0661-0665 02\n470 UNHOLD 0661-0665\n470 POKE 0665 00\n", frames=500)
+    assert all(not any(ram[0x661 + i] and ram[0x659 + i] == 2 for i in range(5)) for _, ram, _ in crowded), \
+        "An enemy pops in on screen when a slot frees"
+    assert crowded[-1][2][0x1b12] & 0xc0 == 0xc0, "The skipped enemy is not dormant until it leaves the view"
+    print("Crowded slots: an enemy whose origin is on screen waits instead of popping in (assisted QA).", flush=True)
+
     # A Fire Snake 252 pixels to Mario's right shares the low X byte of one beside him.
     snake = ("450 POKE 0661-0668 00\n450 HOLD 7B10-7B3F 80\n450 POKE 0674 59\n450 POKE 0664 01\n"
              "450 POKE 065C FF\n450 POKE 008B 01\n450 POKE 00A6 80\n450 POKE 0079 {:02X}\n450 POKE 0094 {:02X}\n")
@@ -224,6 +234,27 @@ def main():
     distant = fixture("snake-far", snake.format(0x01, 0x14), frames=490)
     assert not any(ram[0xf1] for _, ram, _ in distant), "A Fire Snake 252 pixels away hurts Mario"
     print("Fire Snake: its tail hurts at the real distance, not through the 256 wrap (assisted QA).", flush=True)
+
+    # The Lava Lotus fills its fireball slots with its own loop, past projectile_origin's hook.
+    lotus = snake.format(0x01, 0x4a).replace("0674 59", "0674 67")
+    fired = [high * 256 + ram[0x5c9 + slot] for frame, ram, cart in fixture("lotus-far", lotus, frames=620)
+             for slot in range(8) if cart[0x1fc6 + slot] == 0x0f
+             for high in [projectile_metadata(cart, slot)[0]] if high < 16]
+    assert fired and all(abs(x - 330) < 32 for x in fired), "Lava Lotus fireballs start 256 pixels away"
+    print("Lava Lotus: its fireballs start at the lotus beyond the NES screen (assisted QA).", flush=True)
+
+    # A rotating ball platform ($92) past the NES screen shows its seven balls and carries only a player
+    # beside it, not one whose eight-bit X matches 256 pixels away. Mario drops from above at X $60.
+    platform = ("450 POKE 0661-0668 00\n450 HOLD 7B10-7B3F 80\n450 POKE 0674 92\n450 POKE 0664 01\n"
+                "450 POKE 065C FF\n450 POKE 008B 01\n450 POKE 00A6 80\n450 POKE 0079 {:02X}\n450 POKE 0094 64\n"
+                "455 POKE 0075 00\n455 POKE 0090 60\n455 POKE 0087 01\n455 POKE 00A2 10\n455 POKE 00CF 00\n")
+    carried = fixture("platform-near", platform.format(0), frames=520)
+    assert any(ram[0x87] * 256 + ram[0xa2] < 340 for frame, ram, _ in carried if frame > 482), "The platform does not carry Mario"
+    ghost = fixture("platform-far", platform.format(1), frames=520)
+    assert all(ram[0x87] * 256 + ram[0xa2] == 384 for frame, ram, _ in ghost if frame >= 490), "A platform 256 pixels away carries Mario"
+    balls = sum(ghost[-1][1][0x200 + i * 4] < 0xf0 and ghost[-1][1][0x201 + i * 4] == 0xed for i in range(64))
+    assert balls == 7, f"{balls} of the platform's 7 balls show past the NES screen"
+    print("Rotating platform: every ball shows in the wide view and only the real one carries Mario (assisted QA).", flush=True)
 
     # Co-op: controller 2 runs the partner through the ROM's own player and object code.
     stomp = "450 2:RIGHT\n530 2:RIGHT+A\n544 2:RIGHT\n"

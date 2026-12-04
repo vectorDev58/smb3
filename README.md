@@ -27,7 +27,7 @@ To report slowness, open `diagnostics.cmd` on Windows or run `./diagnostics.sh` 
 
 SMB3's own 2-player mode takes turns, and only the battle mini-game is simultaneous. Choose **Co-op** in character selection to play every level together, then choose player 2's character: any of the four except player 1's, Toad and Toadette included when the art ZIP or the resource packs are installed. Each character keeps their own art, poses, and suit colors. Player 1 gets the first controller and player 2 the second. With only one controller and player 1 on **Keyboard + controller**, player 1 plays on the keyboard and player 2 on that controller. To change who plays on what, see **Settings → Controls** below.
 
-Player 2 can also drop in at any time during a one-player game, as in Wonder: they press **Select** on their controller (or their Select key) and appear beside player 1. Continuing a co-op save works the same way: player 2 is not there until they press Select, so nobody drifts along in a bubble without a controller.
+Player 2 can also drop in at any time during a one-player game, as in Wonder: they press **Start** or **Select** on their own controller (or their Start or Select key) and appear beside player 1. Pressing anything else on that controller, or plugging it in, shows **2P JOIN** with the button to press in the status bar. With a single controller that player 1 plays on, Start still pauses and Select joins. Continuing a co-op save works the same way: player 2 is not there until they press Select, so nobody drifts along in a bubble without a controller.
 
 It plays like Super Mario Bros. Wonder's co-op. Both players use the game's own rules for running, jumping, power-ups, blocks, enemies, shells, and fireballs, and they pass through each other. The camera follows the leader, who wears a small crown. Enemies and their fireballs, hammers, and boomerangs can hit either player.
 
@@ -52,7 +52,7 @@ Two players and the enemies a wide view keeps active can need more CPU time than
 
 The original game has no save, so the remaster saves your campaign each time you reach the world map. Choose **Continue** on the title screen to resume from there after closing the game, or **New game** to start over. **Title screen** in the pause menu keeps the current session; **Continue** returns to it. Keep the `saves/` folder when updating. If `campaign.cycstate` cannot be loaded, `campaign.progress` resumes at the entrance to your saved world with its cleared stages and both players' lives, suits, items, cards, coins, and scores. Open a compatible older save and return to the map once to create its portable file.
 
-The ROM is the only game file you must supply. The default remastered presentation includes themed backgrounds, layered scenery, animated blocks and coins, translucent water, and input hints that switch between keyboard and Xbox-style controllers. The art ZIP or the resource packs add Toad, Toadette, Luigi's own design, and more artwork.
+The ROM is the only game file you must supply. The default remastered presentation includes themed backgrounds, layered scenery, animated blocks and coins, translucent water, and input hints that switch between keyboard and Xbox-style controllers. The title menu plays World 1's map theme, and the menus use the map inventory's own sounds to move, confirm and go back. The art ZIP or the resource packs add Toad, Toadette, Luigi's own design, and more artwork.
 
 On Linux the file picker uses Zenity or KDialog, which most desktops include. Without them the game opens its own file browser for the ROM, and the art ZIP is installed from the executable's folder. You can also pass the ROM path directly, for example `./smb3 "/path/to/game.nes"` on Linux or `.\smb3.exe "C:\Games\game.nes"` in PowerShell. When moving to a new release, copy `config.ini`, `rom.cfg`, `saves/`, `assets/`, and `resource_packs/` from your old folder. Save states are tied to a compatible ROM and engine build.
 
@@ -71,13 +71,13 @@ This project follows the rule of Super Mario Bros. Remastered: the repository an
 | [SMB3-mastered v0.9](https://gamebanana.com/mods/621828) by RadzPrower | Extract the ZIP. It creates `SMB3-mastered/`. | Remastered skies and hills, animated question blocks, bricks and coins, and the Small, Big and Fire sheets for Toad and Toadette |
 | [Expanded SMM2 SMB3 sprites, sheet 143355](https://www.spriters-resource.com/custom_edited/mariocustoms/sheet/143355/) by GlacialSiren484, SuperCoolFernie and PixelMarioXP | The PNG as downloaded, 1961 × 4290 | Every suit for Toad and Toadette, and Luigi's own design during levels |
 | [Expanded SMM2 SMB3 sprites, updated sheet](https://www.newgrounds.com/art/view/glacialsiren484/sprite-sheet-expanded-smm2-smb3-sprites-for-mario-luigi-toad-and-toadette) by GlacialSiren484 | The WebP as downloaded, 1961 × 4246 | Character-select and map poses, and jump and flight poses |
-| [Controller & Keyboard Icons](https://vryell.itch.io/controller-keyboard-icons) by Vryell | Extract the ZIP. It creates `Controllers and Keyboard/`. | Keyboard and Xbox button guides |
+| [Controller & Keyboard Icons](https://vryell.itch.io/controller-keyboard-icons) by Vryell | Extract the ZIP. It creates `Controllers and Keyboard/`. | Vryell's keyboard and Xbox button guides in place of the game's own |
 
 Toad and Toadette appear in character selection when the first two packs are installed. The file names can change, because the game recognizes each sheet by its size. Extract ZIP files before starting the game. If a sheet is a different revision, the game keeps the ROM poses for that part. Each pack keeps its author's terms, so every player downloads their own copy. Vryell's terms forbid redistributing the icons.
 
 The game reads `assets/Sprites/` beside the executable before `resource_packs/`. In a source checkout with the packs above in `build/resource_packs/`, `python3 tools/smb3.py assets` saves their art there, already converted, with the packs' credits in `assets/CREDITS.md` and `assets/credits/`. It also writes `dist/smb3-pc-assets.zip`, the art ZIP that the game asks for on its first launch. With that ZIP and the ROM, a player needs no other download. `assets/` and the ZIP are ignored by Git and left out of every package.
 
-The ZIP is for non-commercial use, with its credits page and `credits/` included. SMB3-mastered's files are in it exactly as published (CC BY-NC-ND 4.0 allows sharing them unchanged, with credit and not for profit). Toad, Toadette, Luigi and Mario's atlases are cut from the two expanded sheets. Vryell's button icons are left out, because their terms forbid redistribution: without them the game shows the buttons as text.
+The ZIP is for non-commercial use, with its credits page and `credits/` included. SMB3-mastered's files are in it exactly as published (CC BY-NC-ND 4.0 allows sharing them unchanged, with credit and not for profit). Toad, Toadette, Luigi and Mario's atlases are cut from the two expanded sheets. Vryell's button icons are left out, because their terms forbid redistribution: without them the game draws its own keys and buttons.
 
 ### Default controls
 
@@ -111,7 +111,7 @@ Local testing covers title and character selection, pause, the route into World 
 ### What still needs polish
 
 - **Campaign verification.** Complete manual playthroughs through the credits, including alternate routes, bonus rooms, airships, bosses, and the ending. Verify transitions and repeated save, load, and rewind across more of the game.
-- **Widescreen and visual consistency.** Review auto-scrolling and vertical rooms, camera changes, enemies at the edge of the viewport, and sprite layering. Toad houses, map pipes, the world maps and the bonus games now fill the widescreen view; vertical rooms, the king's rooms and the ending still need that pass. Fortress lava uses the pack's animated lava, lights the wall behind it and sends up embers. Fortresses without lava keep the ROM's dark rooms. More rooms, tile sets, and animations need the same visual pass as the early worlds.
+- **Widescreen and visual consistency.** Review auto-scrolling and vertical rooms, camera changes, enemies at the edge of the viewport, and sprite layering. The title screen, Toad houses, map pipes, the king's rooms, the world maps and the bonus games now fill the widescreen view; vertical rooms and the ending still need that pass. Fortress lava uses the pack's animated lava, lights the wall behind it and sends up embers. Fortresses without lava keep the ROM's dark rooms. More rooms, tile sets, and animations need the same visual pass as the early worlds.
 - **Characters and audio.** Check every suit, map animation, and special pose. Some poses fall back to the ROM art when an optional atlas has gaps. In **Settings → Audio**, adjust **Music volume** and **Sound effects volume** independently. Both start at 100%, and **Volume** adjusts the combined output. The music driver has its own pulse, triangle, and noise voices and digital percussion, so effects such as the jump play alongside the music.
 - **Platform and input testing.** Test released builds on Windows desktop machines and more Linux setups, with physical controllers, two-player sessions, different refresh rates, and ultrawide displays. macOS and ARM packages still need build and test coverage. Profile demanding levels on lower-powered machines: the standard build interprets the ROM and can skip pictures on a laptop on battery. SDL 2 reports a whole-hertz refresh, so on a 59.94 Hz display a picture can still repeat about every 17 seconds.
 - **Accessibility and usability.** Check the menus at smaller window sizes and improve accessibility and error messages based on player feedback.
@@ -174,8 +174,8 @@ python3 tools/smb3.py source-zip
 Packages appear in `dist/`. Maintainers can push a version tag to create a draft GitHub release.
 
 ```sh
-git tag v0.3.0
-git push origin v0.3.0
+git tag v0.5.0
+git push origin v0.5.0
 ```
 
 After both builds pass, the workflow attaches both platform archives and the source ZIP to the draft. Review and publish it from **Releases** when ready.

@@ -167,18 +167,31 @@ static void eval_player(const CycBindings *b, const CycInputFrame *f, const int 
     cyc_input_eval(&alone, &own, state);
 }
 
-// Player 2 drops in with Select, as in Super Mario Bros. Wonder, on the controller or keys co-op would
-// give them; src/remaster.cpp accepts it in a one-player game. Select does nothing there in SMB3.
+// Player 2 drops in with Start or Select, as in Super Mario Bros. Wonder, on the controller or keys co-op
+// would give them; src/remaster.cpp accepts it in a one-player game, where SMB3 ignores controller 2.
+// Any other press there, or a controller connecting, shows them how to join.
+static int join_pad_id = -1; // The controller player 2 would join with; its Start does not pause.
+int smb3_join_pad(void) { return smb3_coop_enabled() ? -1 : join_pad_id; }
+
 static void watch_join(const CycBindings *b, const CycInputFrame *f, const int *ids) {
-    static bool held = true; // A Select already down at start does not join.
+    static bool held = true, busy = true; // A button already down at start does not join.
+    static int pads = -1;
     if (smb3_coop_enabled()) return;
-    int probe = coop_pad, pad[CYC_INPUT_PLAYERS];
+    int probe = coop_pad, none = -1, pad[CYC_INPUT_PLAYERS], solo[CYC_INPUT_PLAYERS];
     smb3_choose_pads(b, f, ids, picked_pad, true, &probe, pad);
+    smb3_choose_pads(b, f, ids, picked_pad, false, &none, solo);
+    // A lone controller player 1 plays with would only go to player 2 in co-op: its Start pauses.
+    const bool shared = pad[1] >= 0 && pad[1] == solo[0];
+    join_pad_id = pad[1] >= 0 && !shared ? ids[pad[1]] : -1;
     CycInputState state;
     eval_player(b, f, pad, 1, &state);
-    const bool select = (state.buttons[0] & 0x20) != 0; // NES order, MSB first: A B Select ...
-    if (select && !held) smb3_coop_join();
-    held = select;
+    const bool join = (state.buttons[0] & (shared ? 0x20 : 0x30)) != 0; // NES order, MSB first: A B Select Start
+    if (join && !held) smb3_coop_join();
+    else if (!shared && state.buttons[0] && !busy) smb3_coop_join_hint();
+    if (pads >= 0 && f->pad_count > pads && f->pad_count >= 2) smb3_coop_join_hint();
+    pads = f->pad_count;
+    held = join;
+    busy = state.buttons[0] != 0;
 }
 
 // cyc_sdl.c reads the controllers through here (CMakeLists.txt). NESRecomp's own evaluation keeps

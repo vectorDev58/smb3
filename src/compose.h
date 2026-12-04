@@ -15,6 +15,7 @@ extern int title_native_origin;
 void prepare_player_portrait();
 void invalidate_frame_snapshot();
 void reset_screen_effects();
+void show_join_hint();
 void frame_begin(void *);
 void update_screen_effects();
 int compose(uint32_t *out, int width, int height, int native_x0, const uint32_t *native, void *context);

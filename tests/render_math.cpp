@@ -140,6 +140,26 @@ int main() {
     assert(smb3::closed_room_wall(1) < 0 && smb3::closed_room_wall(13) < 0);
     assert(smb3::room_void(7, 0x09) && smb3::room_void(7, 0x42) && !smb3::room_void(7, 0x48));
     assert(!smb3::room_void(14, 0x86)); // The pipe passage stays open.
+    const uint32_t face = 0xfff9eb, outline = 0x292823;
+    assert(smb3::stretch_platform_pixel(0x12, 2, 5, 0, face, outline) == 0);   // The white rim goes
+    assert(smb3::stretch_platform_pixel(0x11, 2, 0, 6, face, outline) == 0);
+    assert(smb3::stretch_platform_pixel(0x12, 1, 5, 1, face, outline) == (0xff000000 | outline));
+    assert(smb3::stretch_platform_pixel(0x12, 2, 5, 2, face, outline) == (0xff000000 | face));
+    assert((smb3::stretch_platform_pixel(0x12, 2, 5, 13, face, outline) & 0xff) < (face & 0xff));
+    for (const char *hills : {"Desert", "Overworld", "GardenHill", "Mountain", "Underwater", "Snow", "SnowNight"}) {
+        const auto tile = smb3::ground_tile(smb3::hills_ground(hills));
+        const int bottom = (smb3::GroundHeight - 1) * smb3::GroundWidth;
+        // Solid at the bottom and open at the top, with indices into the four colors.
+        assert(std::all_of(tile.begin() + bottom, tile.end(), [](uint8_t index) { return index; }));
+        assert(std::none_of(tile.begin(), tile.begin() + smb3::GroundWidth, [](uint8_t index) { return index; }));
+        assert(std::all_of(tile.begin(), tile.end(), [](uint8_t index) { return index <= 3; }));
+    }
+    assert(smb3::hills_ground("Castle").shape == smb3::GroundShape::None && smb3::hills_ground(nullptr).shape == smb3::GroundShape::None);
+    const auto mounds = smb3::ground_tile(smb3::hills_ground("GardenHill"));
+    assert(mounds[(smb3::GroundHeight - 16) * smb3::GroundWidth + 34] == 1); // The tallest mound's outline
+    const uint8_t king_floor[] = {0x14, 0x15, 0x14}, king_wall[] = {0xc7, 0x82, 0xc6};
+    assert(smb3::king_room_wall(king_floor, false) == 0x14 && smb3::king_room_wall(king_floor, true) == 0x15);
+    assert(smb3::king_room_wall(king_wall, false) == 0xc7 && smb3::king_room_wall(king_wall, true) == 0xc7);
     smb3::FrontendFlow flow;
     assert(flow.intro_buttons(0x20, 0) == 0);
     flow.skip_intro = true;
@@ -204,6 +224,36 @@ int main() {
     const uint32_t paper = smb3::color(0x37);
     assert(smb3::stage_backdrop(paper, 213, 108, 426, 192) == paper);
     assert(smb3::stage_backdrop(paper, 0, 108, 426, 192) != paper);
+    assert(smb3::stage_backdrop(paper, 0, 108, 426, 192, 2) != smb3::stage_backdrop(paper, 0, 108, 426, 192));
+    // Title actors meet the picture's edges where the NES screen ends and keep the middle as it is.
+    for (const int margin : {0, 85, 152, 299}) {
+        assert(smb3::title_actor_x(0, margin) == -margin && smb3::title_actor_x(240, margin) == 240 + margin);
+        assert(smb3::title_actor_x(120, margin) == 120);
+        for (int x = 1; x < 256; ++x) assert(smb3::title_actor_x(x, margin) >= smb3::title_actor_x(x - 1, margin) + 1);
+    }
+    // Drawn input hints: keys on row 0, the controller on row 1; without a ROM the letters stay blank.
+    const auto hints = smb3::hint_art({}, false), hints_es = smb3::hint_art({}, true);
+    assert(hints.icons.width == smb3::HintCell * smb3::HintIcons && hints.icons.height == 32);
+    assert(hints.width[0][3] == 28 && hints.width[0][5] == 28 && hints_es.width[0][5] == 36); // ESC, DEL, SUPR
+    assert(hints.icons.at(2 * smb3::HintCell + 7, 16 + 7) == 0xff2bb143); // A is green
+    assert(hints.icons.at(3 * smb3::HintCell + 7, 16 + 7) == 0xffde4866); // B is red
+    for (int icon = 0; icon < smb3::HintIcons; ++icon)
+        for (int row = 0; row < 2; ++row) assert(hints.width[row][icon] > 0 && hints.width[row][icon] <= smb3::HintCell);
+    // Narrow pictures keep the NES layout; wide ones stay inside the picture and clear of the logo.
+    assert(!smb3::title_layout(256).wide && smb3::title_layout(256).pieces.empty());
+    for (const int width : {426, 560, 854}) {
+        const auto layout = smb3::title_layout(width);
+        const int margin = (width - 256) / 2;
+        assert(layout.wide && layout.shrubs.size() >= 2);
+        // The logo's two boxes: SUPER, then MARIO BROS. and its shadow.
+        static constexpr int logo[][4] = {{88, 180, 32, 64}, {40, 220, 64, 104}};
+        for (const auto &piece : layout.pieces) {
+            const int right = piece.left + piece.x1 - piece.x0, bottom = piece.top + piece.y1 - piece.y0;
+            assert(piece.left >= -margin && right <= 256 + margin);
+            for (const auto &box : logo)
+                assert(right <= box[0] || piece.left >= box[1] || bottom <= box[2] || piece.top >= box[3]);
+        }
+    }
     assert(smb3::title_luigi_frame(0x00, true) == 0x06);
     assert(smb3::title_luigi_frame(0x00, false) == 0x0c);
     assert(smb3::title_luigi_frame(0x0d, false) == 0x41);
@@ -344,7 +394,8 @@ int main() {
     assert(smb3::airborne_pose(4, 0x16, false, false, false, false) == AirbornePose::None);
     for (unsigned suit : {2u, 6u}) {
         assert(smb3::airborne_pose(suit, 0x36, true, false, true, true) == AirbornePose::ThrowReady);
-        assert(smb3::airborne_pose(suit, 0x35, true, true, true, true) == AirbornePose::ThrowRelease);
+        assert(smb3::airborne_pose(suit, 0x35, true, false, true, true) == AirbornePose::ThrowRelease);
+        assert(smb3::airborne_pose(suit, 0x35, true, true, true, true) == AirbornePose::None); // Keeps swimming
         assert(smb3::airborne_pose(suit, 0x34, true, true, true, false) == AirbornePose::None);
     }
     smb3::Sprite body{};
@@ -426,6 +477,11 @@ int main() {
     assert(smb3::tile_animation(0x66) == smb3::TileAnimation::None);
     assert(smb3::tile_animation(0x70) == smb3::TileAnimation::Brick);
     assert(smb3::tile_animation(0x40) == smb3::TileAnimation::Coin);
+    assert(smb3::tile_animation(0x40, true) == smb3::TileAnimation::Brick);
+    assert(smb3::tile_animation(0x70, true) == smb3::TileAnimation::Coin);
+    assert(smb3::tile_animation(0x05, true) == smb3::TileAnimation::Coin);
+    assert(smb3::tile_animation(0x61, true) == smb3::TileAnimation::Question);
+    assert(smb3::tile_animation(0x41, true) == smb3::TileAnimation::None);
     const auto question = smb3::TileAnimation::Question;
     assert(smb3::animated_tile_color(question, 0x0f, 1, 5, 2, 0) == smb3::color(0x0f));
     assert(smb3::animated_tile_color(question, 0x27, 3, 5, 2, 0) !=

@@ -10,6 +10,7 @@
 #include "frontend.h"
 #include "menu_art.h"
 #include "settings.h"
+#include "ui_language.h"
 #include <cmath>
 #include <cstring>
 #include <unordered_map>
@@ -43,6 +44,8 @@ int effect_tick = 0; // Emulated frames, for the effects seen in this frame or t
 }
 
 void invalidate_frame_snapshot() { frame_snapshot.valid = false; }
+uint64_t join_hint_until = 0;
+void show_join_hint() { join_hint_until = cyc_cycle_count() + 240ull * 29781; } // Four seconds
 void reset_screen_effects() { screen_effects = {}; }
 void prepare_player_portrait() {
     original_player.fill(0);
@@ -243,7 +246,21 @@ void backdrop(uint32_t *out, int width, int camera_left, int camera_y, const smb
     const Image &hills = style.hills ? image(std::string("Backgrounds/Hills/") + style.hills + ".png") : missing;
     const int hills_offset = layer_offset(camera_left, width, 4);
     if (!hills.empty()) {
-        backdrop_layer(out, width, hills, hills_offset, vertical + hills.height - PlayfieldHeight + 8, style.hills_opacity);
+        const int top = vertical + hills.height - PlayfieldHeight + 8;
+        backdrop_layer(out, width, hills, hills_offset, top, style.hills_opacity);
+        // Distant ground fills the 8 rows under the hills and holds them up where pits and lakes show it.
+        // Nearer than the hills, it is a little more solid.
+        const smb3::HillsGround ground = smb3::hills_ground(style.hills);
+        static std::unordered_map<std::string, std::vector<uint8_t>> tiles;
+        auto &tile = tiles[style.hills];
+        if (ground.shape != smb3::GroundShape::None && tile.empty()) tile = smb3::ground_tile(ground);
+        const int first = hills.height - top + 8 - smb3::GroundHeight;
+        const uint32_t alpha = std::min(255u, style.hills_opacity + 70) << 24;
+        const int start = smb3::wrap(hills_offset, smb3::GroundWidth);
+        for (int y = std::max(0, first); !tile.empty() && y < std::min(PlayfieldHeight, first + smb3::GroundHeight); ++y)
+            for (int x = 0; x < width; ++x)
+                if (const uint8_t index = tile[(y - first) * smb3::GroundWidth + (start + x) % smb3::GroundWidth])
+                    out[y * width + x] = smb3::blend(out[y * width + x], (ground.colors[index] & 0xffffff) | alpha);
     } else if (style.landform != smb3::Landform::None && (style.hills || !has_sky)) {
         static smb3::Backdrop previous{};
         static Image near, far;
@@ -302,6 +319,7 @@ struct TileFrames {
     int blocks_top;
     int coin_top;
     unsigned light;
+    bool p_switch;
 };
 
 struct MetatileFrame {
@@ -353,7 +371,7 @@ uint32_t terrain_pixel(unsigned tile, unsigned value, int tileset, int wx, int w
                        bool goal_backdrop, const TileFrames &frames) {
     // The ice sky and decorative clouds have opaque stripes baked into their tiles.
     if (tileset == 12 && (tile == 0x80 || tile == 0x86 || (tile >= 0x08 && tile <= 0x0d))) return 0;
-    const smb3::TileAnimation animation = smb3::tile_animation(tile);
+    const smb3::TileAnimation animation = smb3::tile_animation(tile, frames.p_switch);
     const bool coin = animation == smb3::TileAnimation::Coin;
     const Image *sheet = animation == smb3::TileAnimation::Question ? &frames.question :
         animation == smb3::TileAnimation::Brick ? &frames.brick : coin ? &frames.coin : nullptr;
@@ -362,6 +380,9 @@ uint32_t terrain_pixel(unsigned tile, unsigned value, int tileset, int wx, int w
         const uint32_t pixel = sheet->at(frames.left + (wx & 15), top + (wy & 15));
         if (coin || pixel >> 24) return smb3::dim(pixel, frames.light);
     }
+    if (settings.enhanced && tileset == 2 && tile >= 0x11 && tile <= 0x13)
+        return smb3::stretch_platform_pixel(tile, value, wx & 15, wy & 15, smb3::color(sprite_palette(2)),
+                                            smb3::color(sprite_palette(1)));
     if (!value) return 0;
     const int index = (tile >> 6) * 4 + value;
     const uint8_t color = frame_snapshot.valid ? frame_snapshot.palette[index] : cyc_render_palette(index);
@@ -901,7 +922,35 @@ void draw_badge(uint32_t *out, int width, int left, const uint32_t *native, cons
             out[(top + y) * width + left + 21 + x] = letter[y][x] == 'o' ? colors[settings.character] : HudBand;
 }
 
-void draw_hud(uint32_t *out, int width, int origin, const uint32_t *native, bool inventory, const uint8_t *ram) {
+// "2P [Start] JOIN" in the status bar's letters while player 2 could drop in: in the gap between the
+// modern HUD's panels when it fits, else over the top of the picture on the band's color.
+void draw_join_hint(uint32_t *out, int width) {
+    if (coop.enabled || cyc_cycle_count() >= join_hint_until) return;
+    static const smb3::HintArt art = smb3::hint_art(rom, false);
+    const char *label = smb3_text("JOIN", "UNIRSE");
+    const int total = 16 + 6 + 19 + 6 + 8 * static_cast<int>(std::strlen(label));
+    const int gap_left = 6 + 160, gap_right = width - 6 - 88;
+    const bool in_band = settings.modern_hud && gap_right - gap_left >= total + 8;
+    const int x = in_band ? (gap_left + gap_right - total) / 2 : (width - total) / 2, y = in_band ? 206 : 6;
+    auto put = [&](int px, int py, uint32_t c) { if (px >= 0 && px < width && py >= 0 && py < Height) out[py * width + px] = c; };
+    if (!in_band)
+        for (int py = y - 3; py < y + 14; ++py)
+            for (int px = x - 4; px < x + total + 4; ++px) put(px, py, HudBand);
+    auto text = [&](int px, const char *letters) {
+        for (; *letters; ++letters, px += 8) {
+            const auto glyph = smb3::menu_glyph(rom, static_cast<unsigned char>(*letters));
+            for (int gy = 0; gy < 8; ++gy)
+                for (int gx = 0; gx < 8; ++gx) if (glyph[(gy + 2) * 8 + gx]) put(px + gx, y + 1 + gy, 0xfffff9eb);
+        }
+    };
+    text(x, "2P");
+    for (int py = 0; py < 11; ++py) // The Start button drawn for the menus' hints
+        for (int px = 0; px < 19; ++px)
+            if (const uint32_t c = art.icons.at(4 * smb3::HintCell + px, 18 + py); c >> 24) put(x + 22 + px, y + py, c);
+    text(x + 47, label);
+}
+
+void draw_status_bar(uint32_t *out, int width, int origin, const uint32_t *native, bool inventory, const uint8_t *ram) {
     if (inventory) {
         // The flip and the chest reward both travel across a single continuous panel.
         for (int y = PlayfieldHeight; y < Height; ++y) {
@@ -931,6 +980,11 @@ void draw_hud(uint32_t *out, int width, int origin, const uint32_t *native, bool
         for (int x = 0; x < 88; ++x) row[width - margin - 88 + x] = hud_color(source[168 + x]);
     }
     draw_badge(out, width, margin - 8, native, ram);
+}
+
+void draw_hud(uint32_t *out, int width, int origin, const uint32_t *native, bool inventory, const uint8_t *ram) {
+    draw_status_bar(out, width, origin, native, inventory, ram);
+    draw_join_hint(out, width);
 }
 
 // The world intro and game over boxes spell MARIO in background tiles. Like the HUD badge, player 1's
@@ -1031,11 +1085,14 @@ void draw_map(uint32_t *out, int width, int origin, const uint32_t *native, cons
     const uint8_t *native_opaque = cyc_frame_bg_opaque();
     const int current = ram[0x726] & 1;
     const int expected = ram[0x77 + current] * 256 + ram[0x79 + current] - camera_x(ram);
-    // The GAME OVER box shows the small player facing front: tile $61, mirrored, in slots 33 and 34.
-    const bool game_over = data[33 * 4 + 1] == 0x61 && data[34 * 4 + 1] == 0x61 && data[35 * 4] >= PlayfieldHeight;
-    const uint8_t *player = data + (game_over ? 33 : 35) * 4;
-    const int player_x = game_over ? player[3] : smb3::unwrap(player[3], expected);
-    const int pose = game_over ? 2 :
+    // The world intro and GAME OVER boxes show the small player facing front in slots 33 and 34:
+    // tiles $2D and $2F, or $61 mirrored.
+    const uint8_t left_tile = data[33 * 4 + 1], right_tile = data[34 * 4 + 1];
+    const bool boxed = data[35 * 4] >= PlayfieldHeight && data[33 * 4] < PlayfieldHeight &&
+        ((left_tile == 0x61 && right_tile == 0x61) || (left_tile == 0x2d && right_tile == 0x2f));
+    const uint8_t *player = data + (boxed ? 33 : 35) * 4;
+    const int player_x = boxed ? player[3] : smb3::unwrap(player[3], expected);
+    const int pose = boxed ? 2 :
         smb3::map_pose(map_power, player[1], player[2], ram[0x8c + current] != 0, ram[0x15] & 8);
     const unsigned form = pose >= 2 ? 0 : map_power == 8 ? 3 : map_power <= 6 ? map_power : 0;
     const Image *map_sheet = settings.character && pose >= 0 && player[0] < PlayfieldHeight ?
@@ -1193,26 +1250,116 @@ bool game_over_menu(const uint8_t *ram) {
     return ram[0x728] == 1 && ram[0x295] == 0x6f && ram[0x297] == 0x68 && (ram[0x294] == 0x60 || ram[0x294] == 0x68);
 }
 
-void draw_title(uint32_t *out, int width, int origin, const uint32_t *native, const uint8_t *ram) {
+void draw_title(uint32_t *out, int width, int origin, const uint8_t *ram) {
     const uint32_t stage = cyc_render_color_value(sprite_palette(0));
     const uint32_t backdrop = smb3::color(sprite_palette(0));
     const auto luigi = title_luigi(ram);
     // The native intro skip also loads the old menu. Its three text rows share the same tile span.
     const bool native_menu = frontend.active && ram[0xde] >= 2;
-    const auto *cursor = oam() + 60 * 4;
-    auto actor_pixel = [&](int column, int y) {
-        if (column < 0 || column >= NativeWidth) return uint32_t{0};
-        if (native_menu && cursor[1] == 0xdf && cursor[3] == 72 && (cursor[0] == 151 || cursor[0] == 167) &&
-            column >= 72 && column < 80 && y > cursor[0] && y <= cursor[0] + 16) return uint32_t{0};
-        const uint32_t replacement = luigi.at(column, y);
-        if (replacement) return replacement == TitleSpritePatch::RevealBackground ? 0 : replacement;
-        const int i = y * NativeWidth + column;
-        return native[i] != background[i] ? recolor(native[i], true) : 0;
+    const uint8_t *data = oam();
+    const auto *cursor = data + 60 * 4;
+    // The intro's actors are the title objects: X low $85, X high $75, Y $8D. Each sprite moves with
+    // its nearest one, so an actor never comes apart where title_actor_x stretches the sides.
+    struct TitleActor { int x, y, shift; };
+    std::vector<TitleActor> actors;
+    for (int i = 0; i < 8; ++i)
+        if (!ram[0x75 + i]) actors.push_back({ram[0x85 + i], ram[0x8d + i], smb3::title_actor_x(ram[0x85 + i], origin) - ram[0x85 + i]});
+    auto shift_at = [&](int column, int y) {
+        int shift = 0, nearest = 24; // Farther than that: not an actor (the native menu's cursor)
+        for (const auto &actor : actors) {
+            const int distance = std::abs(column - actor.x - 8) + std::abs(y - actor.y - 12) / 2;
+            if (distance < nearest) { nearest = distance; shift = actor.shift; }
+        }
+        return shift;
     };
+    // Mario's and Luigi's six sprites each start at the OAM offsets in $C3 and $C4 (title objects 0 and
+    // 1); a tail or a hand can reach nearer another object, such as a stomped Goomba's.
+    auto player_shift = [&](int player) { return smb3::title_actor_x(ram[0x85 + player], origin) - ram[0x85 + player]; };
+    auto slot_shift = [&](int slot, int column, int y) {
+        for (int player = 0; player < 2; ++player)
+            if (!ram[0x75 + player] && slot >= ram[0xc3 + player] / 4 && slot < ram[0xc3 + player] / 4 + 6)
+                return player_shift(player);
+        return shift_at(column, y);
+    };
+    // The sprites come from OAM, not from the picture: a sprite pixel the color of the NES background
+    // behind it would vanish where the wide layout moved that background away.
+    static std::vector<uint32_t> sprites;
+    static std::vector<int> shifts;
+    sprites.assign(NativeWidth * Height, 0);
+    shifts.assign(NativeWidth * Height, 0);
+    const uint8_t *opaque = cyc_frame_bg_opaque();
+    for (int slot = 63; slot >= 0; --slot) {
+        const uint8_t *sprite = data + slot * 4;
+        const int left = sprite[3], top = sprite[0] + 1, shift = slot_shift(slot, left + 4, top + 8);
+        for (int y = 0; y < 16 && top + y < Height; ++y) {
+            const uint8_t mask = cyc_render_line_mask(top + y);
+            if (!(mask & 0x10)) continue;
+            const auto row = sprite_row(sprite, y);
+            for (int x = 0; x < 8 && left + x < NativeWidth; ++x) {
+                const unsigned value = row.pixel(x);
+                if (!value || (left + x < 8 && !(mask & 4))) continue;
+                const int i = (top + y) * NativeWidth + left + x;
+                const uint32_t color = smb3::sprite_color(sprite_palette(16 + (sprite[2] & 3) * 4 + value));
+                sprites[i] = smb3::sprite_priority(sprites[i], color, sprite[2] & 0x20, opaque[i]);
+                shifts[i] = shift;
+            }
+        }
+    }
+    const int luigi_shift = player_shift(1);
+    static std::vector<uint32_t> actor_layer;
+    actor_layer.assign(width * Height, 0);
+    for (int y = 0; y < Height; ++y)
+        for (int column = 0; column < NativeWidth; ++column) {
+            const int i = y * NativeWidth + column;
+            uint32_t pixel = sprites[i];
+            int shift = shifts[i];
+            if (native_menu && cursor[1] == 0xdf && cursor[3] == 72 && (cursor[0] == 151 || cursor[0] == 167) &&
+                column >= 72 && column < 80 && y > cursor[0] && y <= cursor[0] + 16) pixel = 0;
+            if (const uint32_t replacement = luigi.at(column, y)) {
+                pixel = replacement == TitleSpritePatch::RevealBackground ? 0 : replacement;
+                shift = luigi_shift;
+            }
+            const int x = origin + column + shift;
+            if (pixel && x >= 0 && x < width) actor_layer[y * width + x] = pixel;
+        }
+    auto actor_at = [&](int x, int y) { return x >= 0 && x < width && y >= 0 ? actor_layer[y * width + x] : 0; };
     const int curtain_height = ram[0xde] == 0 ? PlayfieldHeight : 24;
     const bool curtain_visible = sprite_palette(3) != sprite_palette(0);
+    // The intro scrolls the whole scene in. Pieces are placed by the background row each line shows.
+    const int scene_scroll = cyc_render_line_scroll_y(150) - 150;
+    // Shrubs and the right hills' shadow take the left hill's own colors, so they follow its fades: a
+    // light and a dark triangle texel and its black shadow.
+    auto hill_texel = [&](int x, int bg_y) {
+        const int y = bg_y - scene_scroll;
+        return y >= 0 && y < Height ? background[y * NativeWidth + x] : stage;
+    };
+    const uint32_t hill_light = hill_texel(16, 152), hill_dark = hill_texel(16, 159), hill_black = hill_texel(40, 152);
+    // The blocks are not in the title's palette: they fade as much as the hills' light green ($2A) has.
+    auto brightness = [](uint32_t c) { return ((c >> 16) & 255) + ((c >> 8) & 255) + (c & 255); };
+    const unsigned scene_light = std::min(255u, 255 * brightness(recolor(hill_light)) / brightness(smb3::color(0x2a)));
+    const int shrub_top = PlayfieldHeight - smb3::TitleShrubSize;
+    // 1-1's floor shrub (tileset 1 metatile $86, patterns in CHR bank 8) in the hills' greens.
+    auto shrub = [&](int x, int y) {
+        const unsigned pattern = rom[15 * 8192 + ((x / 8) * 2 + y / 8) * 256 + 0x86];
+        const unsigned value = smb3::tile_pixel(rom.data() + ChrStart + 8 * 1024 + pattern * 16, x & 7, y & 7);
+        return value == 0 ? stage : value == 1 ? hill_black : value == 2 ? hill_light : hill_dark;
+    };
+    const smb3::TitleLayout layout = smb3::title_layout(width);
+    // Two "?" blocks: the pack's, or the ROM's metatile $60 (patterns $98-$9B of CHR bank $60) in 1-1's
+    // palette 1. They hang over the floor at the right of a wide layout.
+    static const Image no_art;
+    const Image &block_art = settings.enhanced ? image("Blocks/QuestionBlock.png") : no_art;
+    const int block_frame = static_cast<int>((cyc_cycle_count() / 29781 / 12) & 3) * 16;
+    auto question_block = [&](int x, int y) -> uint32_t {
+        if (!block_art.empty()) return block_art.at(block_frame + x, y);
+        const uint8_t *chr = rom.data() + ChrStart + 0x60 * 1024 + (0x98 + (x / 8) * 2 + y / 8 - 0x80) * 16;
+        static constexpr uint8_t colors[] = {0, 0x0f, 0x36, 0x27};
+        const unsigned value = smb3::tile_pixel(chr, x & 7, y & 7);
+        return value ? smb3::color(colors[value]) : 0;
+    };
     for (int y = 0; y < Height; ++y) {
         const auto *row = background.data() + y * NativeWidth;
+        const int bg_y = cyc_render_line_scroll_y(y);
         const bool floor = y >= PlayfieldHeight;
         const bool fabric = curtain_visible && !floor && cyc_render_line_scroll_y(y) < curtain_height &&
                             smb3::stage_repeating_row(row);
@@ -1226,20 +1373,49 @@ void draw_title(uint32_t *out, int width, int origin, const uint32_t *native, co
             const auto attribute = cyc_render_nametable(0x23c0 + tile_row / 4 * 8);
             left_palette = ((attribute >> (tile_row & 2 ? 4 : 0)) & 3) * 4;
         }
-        for (int x = 0; x < width; ++x) {
-            const int column = x - origin;
-            const bool inside = column >= 0 && column < NativeWidth;
+        // The NES picture's own color at a column inside it.
+        auto scene = [&](int column) {
             const bool menu_text = native_menu && column >= 80 && column < 184 &&
                 (y / 8 == 19 || y / 8 == 21 || y / 8 == 23);
-            const int sample = smb3::StagePatternPeriod + smb3::wrap(column, smb3::StagePatternPeriod);
-            uint32_t art = menu_text ? stage : inside ? row[column] : (floor || fabric ? row[sample] : stage);
-            if (restore_left && column >= 0 && column < 8) {
+            if (menu_text) return stage;
+            if (restore_left && column < 8) {
                 // Skipping the intro enables the NES left-column clip, which would leave a seam in widescreen.
-                if (left_tile) {
-                    const int color = smb3::tile_pixel(left_tile, column, y & 7);
-                    art = color ? cyc_render_color_value(sprite_palette(left_palette + color)) : stage;
-                } else art = row[sample];
+                if (!left_tile) return row[smb3::StagePatternPeriod + column];
+                const int color = smb3::tile_pixel(left_tile, column, y & 7);
+                return color ? cyc_render_color_value(sprite_palette(left_palette + color)) : stage;
             }
+            return row[column];
+        };
+        // What a wide layout shows at a column of the picture, in NES columns.
+        auto spread = [&](int column) {
+            for (const auto &piece : layout.pieces) {
+                const int x = column - piece.left + piece.x0, source_y = bg_y - piece.top + piece.y0;
+                const int screen_y = y + source_y - bg_y;
+                if (x < piece.x0 || x >= piece.x1 || source_y < piece.y0 || source_y >= piece.y1 ||
+                    screen_y < 0 || screen_y >= Height) continue;
+                const uint32_t art = screen_y == y ? scene(x) : background[screen_y * NativeWidth + x];
+                if (art != stage) return art;
+            }
+            // The right hills end at the NES screen's edge; their shadow, as the left hills' falls, is
+            // their silhouette 16 pixels right and 8 down.
+            const int shadow_x = column - layout.right_hills_shift;
+            if (layout.wide && shadow_x >= NativeWidth && shadow_x < NativeWidth + 16 && bg_y >= 104 && bg_y < PlayfieldHeight &&
+                y - 8 >= 0 && background[(y - 8) * NativeWidth + shadow_x - 16] != stage) return hill_black;
+            if (bg_y >= shrub_top && bg_y < PlayfieldHeight)
+                for (const auto &row_of : layout.shrubs) {
+                    const int x = column - row_of.left;
+                    if (x >= 0 && x < row_of.count * smb3::TitleShrubSize)
+                        if (const uint32_t art = shrub(x % smb3::TitleShrubSize, bg_y - shrub_top); art != stage) return art;
+                }
+            for (const auto &piece : layout.pieces) // A piece that moved away leaves the stage
+                if (piece.moves && bg_y >= piece.y0 && bg_y < piece.y1 && column >= piece.x0 && column < piece.x1) return stage;
+            return column >= 0 && column < NativeWidth ? scene(column) : stage;
+        };
+        for (int x = 0; x < width; ++x) {
+            const int column = x - origin;
+            const int sample = smb3::StagePatternPeriod + smb3::wrap(column, smb3::StagePatternPeriod);
+            const bool own = column >= 0 && column < NativeWidth && !(restore_left && column < 8);
+            const uint32_t art = floor || fabric ? row[own ? column : sample] : spread(column);
             uint32_t pixel = recolor(art);
             if (floor) {
                 if (pixel == smb3::color(0x0f)) pixel = smb3::StageInk;
@@ -1247,11 +1423,15 @@ void draw_title(uint32_t *out, int width, int origin, const uint32_t *native, co
             } else if (fabric) {
                 pixel = smb3::stage_fabric(pixel, column);
             } else if (art == stage) {
-                pixel = smb3::stage_backdrop(backdrop, x, y, width, PlayfieldHeight);
+                pixel = smb3::stage_backdrop(backdrop, x, y, width, PlayfieldHeight, 0); // Flat, as the NES
             }
-            const uint32_t actor = actor_pixel(column, y);
+            const int block_x = column - layout.blocks_left, block_y = bg_y - layout.blocks_top;
+            if (layout.wide && !floor && !fabric && block_x >= 0 && block_x < 32 && block_y >= 0 && block_y < 16 &&
+                art == stage && hill_light != stage)
+                if (const uint32_t block = question_block(block_x & 15, block_y); block >> 24) pixel = smb3::dim(block, scene_light);
+            const uint32_t actor = actor_at(x, y);
             if (actor) pixel = actor;
-            else if (settings.shadows && !floor && !fabric && art == stage && y >= 4 && actor_pixel(column - 3, y - 4))
+            else if (settings.shadows && !floor && !fabric && art == stage && actor_at(x - 3, y - 4))
                 pixel = smb3::blend(pixel, 0x55000000);
             out[y * width + x] = pixel;
         }
@@ -1277,7 +1457,7 @@ int compose_game(uint32_t *out, int width, int height, int native_x0, const uint
     if (black) return 0;
     if (title) {
         cyc_render_set_native_origin(native_x0);
-        draw_title(out, width, native_x0, native, ram);
+        draw_title(out, width, native_x0, ram);
         return 1;
     }
     static std::array<uint32_t, 64> console_colors;
@@ -1332,7 +1512,8 @@ int compose_game(uint32_t *out, int width, int height, int native_x0, const uint
     const smb3::Backdrop style = bonus_panel ? smb3::level_backdrop(world, 0, 0, 0, 0x21, 0) :
         smb3::level_backdrop(world, tileset, layout, ram[0x462], background_color, ram[0x73a]);
     const int tick = static_cast<int>((cyc_cycle_count() / 29781) & 0x3fffffff);
-    const unsigned light = level ? scenery_light(ram) : bonus_panel ? palette_fade_light() : 255;
+    // The scenery follows the ROM's fades, which dim the room's palette, down to a blank screen.
+    const unsigned light = std::min(level ? scenery_light(ram) : 255u, palette_fade_light());
     const uint8_t *native_opaque = cyc_frame_bg_opaque();
     // The panel spans every pixel of the picture that is not black. The Spade game surrounds it with
     // black tiles and hides the sliding rows' wraparound under black sprites.
@@ -1353,8 +1534,8 @@ int compose_game(uint32_t *out, int width, int height, int native_x0, const uint
             std::fill_n(out, width * PlayfieldHeight, smb3::color(background_color));
             ambient_particles(out, width, camera - origin, tick, style.atmosphere);
         }
-        if (light < 255)
-            for (int i = 0; i < width * PlayfieldHeight; ++i) out[i] = smb3::dim(out[i], light);
+        if (light < 255) // Fully dark, it takes the black the native picture shows.
+            for (int i = 0; i < width * Height; ++i) out[i] = light ? smb3::dim(out[i], light) : smb3::color(0x0f);
         if (settings.enhanced && panel_left < panel_right)
             drop_shadow(out, width, origin + panel_left, panel_top, origin + panel_right, panel_bottom);
     }
@@ -1377,7 +1558,8 @@ int compose_game(uint32_t *out, int width, int height, int native_x0, const uint
         auto pack = [&](const char *name) -> const Image & { return settings.enhanced ? image(name) : classic_tile; };
         const TileFrames frames{pack("Blocks/QuestionBlock.png"), pack("Tilesets/Terrain/BrickBlock.png"),
             pack("Items/StaticCoin.png"), (tick / 12 % 4) * 16,
-            smb3::atlas_row(style.scenery, false) * 16, smb3::atlas_row(style.scenery, true) * 16, light};
+            smb3::atlas_row(style.scenery, false) * 16, smb3::atlas_row(style.scenery, true) * 16, light,
+            chr_banks[1] == 0x3e && layout < 23 && rom[0x3d779 + layout] != 0x3e}; // The P-Switch bank
         // Level_MinTileUWByQuad and Tile_AttrTable give the swimming range of each palette group.
         const uint8_t *water_limits = rom.data() + 0x200 + (tileset - 1) * 4;
         const uint8_t *solid_limits = cart_size > 0x1e97 ? cart + 0x1e94 : nullptr;
@@ -1411,9 +1593,11 @@ int compose_game(uint32_t *out, int width, int height, int native_x0, const uint
             decoded[key] = true;
             return image;
         };
-        // One-screen Toad houses and map pipes are closed rooms: their wall continues past the
-        // screen edges and fills the empty space around the room, so widescreen has no black void.
+        // One-screen Toad houses, map pipes and the king's rooms are closed rooms: their wall continues
+        // past the screen edges and fills the empty space around the room, so widescreen has no black void.
         const int room_wall = end == NativeWidth ? smb3::closed_room_wall(tileset) : -1;
+        const bool king_room = end == NativeWidth && tileset == 2 && layout == 22;
+        const bool closed_room = room_wall >= 0 || king_room;
         int water_line = PlayfieldHeight;
         int ordinary_y = 0;
         if (smb3::water_partition(ram[0x100], ram[0x101], ram[0x58b] != 0)) {
@@ -1439,16 +1623,16 @@ int compose_game(uint32_t *out, int width, int height, int native_x0, const uint
             // Extend the interior floor at the goal without repeating its terminal edge.
             const int repeat_from = edge >= 0 && wy / 16 == LevelRows - 1 ? end - 32 : end - 16;
             const int repeat_after = repeat_from + 16;
-            for (int x = room_wall >= 0 ? 0 : std::max(0, origin - camera); x < width;) {
+            for (int x = closed_room ? 0 : std::max(0, origin - camera); x < width;) {
                 int wx = camera + x - origin;
                 if (goal_x >= 0 && wx >= repeat_after) wx = repeat_from + (wx & 15);
                 const bool outside = wx < 0 || wx >= end;
-                if (outside && room_wall < 0) break;
+                if (outside && !closed_room) break;
                 const int count = std::min(width - x, 16 - (wx & 15));
                 const int texel = (wy & 15) * 16 + (wx & 15);
                 unsigned id = room_row && !outside ? cart[level_tile_address(wx, wy)] : 0;
-                const bool fill = room_wall >= 0 && room_row && (outside || smb3::room_void(tileset, id));
-                if (fill) id = room_wall;
+                const bool fill = closed_room && room_row && (outside || smb3::room_void(tileset, id));
+                if (fill) id = king_room ? smb3::king_room_wall(cart + level_tile_address(0, wy), wx & 16) : room_wall;
                 if (settings.enhanced && !outside && (wy & 15) == 0 && id == 0x94 && smb3::lava_tile(tileset, id))
                     lava_tops.push_back({x - (wx & 15), y, wx / 16});
                 const auto *tile = room_row ? &metatile(id, edge >= 0 && wx >= edge) : nullptr;

@@ -9,6 +9,7 @@ FrontendFlow frontend;
 #include "coop.h"
 #include "compose.h"
 #include "cyc_core.h"
+#include "cyc_mod.h"
 #include "cyc_render.h"
 #include "cyc_state_ui.h"
 #include "cyc_ui.h"
@@ -55,6 +56,16 @@ bool controller_hints = false;
 bool ui_mouse = false; // The last pointer motion or click is newer than any key or button.
 unsigned consumed_controller_buttons = 0;
 
+// Menus sound like SMB3's own map inventory: its cursor blip ($04F2 bit $10) to move, a coin ($04F2
+// bit $01) to confirm and the panel's flip ($04F6 bit $08) to go back. The ROM's sound driver plays
+// them from the NMI, which keeps running under the menus and the pause.
+enum class MenuSound { Move, Confirm, Back };
+void menu_sound(MenuSound sound) {
+    if (frontend.screen == smb3::Screen::Notice) return; // The console has not started yet.
+    const uint16_t queue = sound == MenuSound::Back ? 0x4f6 : 0x4f2;
+    cyc_mod_poke(queue, cyc_mod_peek(queue) | (sound == MenuSound::Move ? 0x10 : sound == MenuSound::Confirm ? 0x01 : 0x08));
+}
+
 void frontend_pause() {
     pause_choice = 0;
     hold_pause();
@@ -90,6 +101,9 @@ void frontend_screen(smb3::Screen screen) {
         main_choice = 0;
         frontend.settings_return = smb3::Screen::Main;
         cyc_render_frame_done();
+        // The NES title is silent; its menu plays World 1's map theme (Sound_QMusic2 $01), which the
+        // map then continues. A suspended level keeps its own song.
+        if (in_title(cyc_cpu_ram()) && cyc_cpu_ram()[0x4e5] != 0x01) cyc_mod_poke(0x4f5, 0x01);
     }
     if (screen == smb3::Screen::Controls) {
         controls_row = ControlsFirstBinding;
@@ -131,6 +145,7 @@ void close_character_choice() {
 }
 void frontend_back() {
     using smb3::Screen;
+    menu_sound(MenuSound::Back);
     if (binding_button >= 0) { binding_button = -1; binding_status.clear(); return; }
     if (frontend.screen == Screen::Controls || frontend.screen == Screen::Practice) frontend_screen(Screen::Settings);
     else if (frontend.screen == Screen::Settings) {
@@ -225,6 +240,8 @@ int frontend_event(const SDL_Event *event) {
         if (pad) consumed_controller_buttons |= 1u << event->cbutton.button;
         return 1;
     }
+    // Player 2's Start joins them (src/ui_host.c) instead of pausing player 1's game.
+    if (start && pad && frontend.players == 1 && event->cbutton.which == smb3_join_pad()) return 0;
     if (start && frontend.screen == Screen::Playing && frontend.start_tick < 0 && !in_title(cyc_cpu_ram()) &&
         !game_over_menu(cyc_cpu_ram())) {
         if (pad) consumed_controller_buttons |= 1u << SDL_CONTROLLER_BUTTON_START;
@@ -350,6 +367,7 @@ bool ui_option(const char *id, const char *label, ImVec2 position, ImVec2 size, 
                bool selected = false, unsigned rgb = 0x292823) {
     ImGui::SetCursorScreenPos(position);
     const bool clicked = ImGui::InvisibleButton(id, size);
+    if (clicked) menu_sound(MenuSound::Confirm);
     const bool hover = ImGui::IsItemHovered();
     if (ui_mouse ? hover : selected) ui_cursor(ImVec2(position.x - 28 * scale, position.y + (size.y - 32 * scale) / 2), scale);
     ImGui::GetForegroundDrawList()->AddText(ImVec2(position.x, position.y + (size.y - ImGui::GetFontSize()) / 2), ui_color(rgb), label);
@@ -360,7 +378,7 @@ bool ui_button(const char *id, const char *label, float y, float width, float sc
     return ui_option(id, label, ImVec2((ImGui::GetIO().DisplaySize.x - width) / 2, y),
                      ImVec2(width, 40 * scale), scale, selected, rgb);
 }
-bool ui_pressed(ImGuiKey keyboard, ImGuiKey controller) {
+bool ui_key_pressed(ImGuiKey keyboard, ImGuiKey controller) {
     if (ImGui::IsKeyPressed(keyboard, false) ||
         (keyboard == ImGuiKey_Enter && ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false))) return true;
     if (consumed_controller_buttons) return false;
@@ -373,10 +391,19 @@ bool ui_pressed(ImGuiKey keyboard, ImGuiKey controller) {
     default: return false;
     }
 }
+// Every screen reads its keys here, so each accepted press sounds: Enter confirms, Escape and
+// Backspace go back, and the rest move.
+bool ui_pressed(ImGuiKey keyboard, ImGuiKey controller) {
+    if (!ui_key_pressed(keyboard, controller)) return false;
+    menu_sound(keyboard == ImGuiKey_Enter ? MenuSound::Confirm :
+               keyboard == ImGuiKey_Escape || keyboard == ImGuiKey_Backspace ? MenuSound::Back : MenuSound::Move);
+    return true;
+}
 bool ui_confirm(bool start_allowed = false) {
-    return ui_pressed(ImGuiKey_Enter, ImGuiKey_GamepadFaceDown) ||
-        (start_allowed && !consumed_controller_buttons &&
-         ImGui::IsKeyPressed(ImGuiKey_GamepadStart, false));
+    if (ui_pressed(ImGuiKey_Enter, ImGuiKey_GamepadFaceDown)) return true;
+    if (!start_allowed || consumed_controller_buttons || !ImGui::IsKeyPressed(ImGuiKey_GamepadStart, false)) return false;
+    menu_sound(MenuSound::Confirm);
+    return true;
 }
 const char *ui_label(const char *label) {
     if (!smb3_ui_spanish()) return label;
@@ -724,19 +751,20 @@ enum class HintIcon { Vertical, Horizontal, Confirm, Back, Start, Clear, Menu, C
 struct Hint { HintIcon icon; const char *label; };
 
 void ui_hints(float y, float scale, std::initializer_list<Hint> hints) {
-    const auto &icons = image("Controls/Hints.png");
-    const bool has_icons = icons.width == 32 * static_cast<int>(HintIcon::Count) && icons.height == 32;
-    const char *const dpad = smb3_text("D-PAD", "CRUCETA");
-    const char *const keys[][static_cast<int>(HintIcon::Count)] = {
-        {smb3_text("UP/DOWN", "ARR/ABA"), smb3_text("LEFT/RIGHT", "IZQ/DER"), "ENTER", "ESC", "ENTER",
-         smb3_text("DEL", "SUPR"), "ESC"},
-        {dpad, dpad, "A", "B", "START", "Y", "RB"},
-    };
+    // Vryell's icons when installed, else the ones drawn in the menus' style, in the menu's language.
+    const auto &vryell = image("Controls/Hints.png");
+    const bool has_vryell = vryell.width == 32 * static_cast<int>(HintIcon::Count) && vryell.height == 32;
+    static smb3::HintArt drawn;
+    static int drawn_language = -1;
+    if (!has_vryell && drawn_language != smb3_ui_spanish()) {
+        drawn = smb3::hint_art(rom, smb3_ui_spanish());
+        drawn_language = smb3_ui_spanish();
+    }
     auto *font = ui_regular ? ui_regular : ImGui::GetFont();
-    const float size = 16 * scale, gap = 18 * scale;
+    const float size = 16 * scale, gap = 18 * scale, pixel = 1.5f * scale;
     auto measure = [&](const char *text) { return font->CalcTextSizeA(size, 100000, 0, text).x; };
     auto input_width = [&](HintIcon icon) {
-        return has_icons ? 48 * scale : measure(keys[controller_hints][static_cast<int>(icon)]) + 14 * scale;
+        return has_vryell ? 48 * scale : drawn.width[controller_hints][static_cast<int>(icon)] * pixel;
     };
     float width = -gap;
     for (const auto &hint : hints)
@@ -745,17 +773,10 @@ void ui_hints(float y, float scale, std::initializer_list<Hint> hints) {
     auto *draw = ImGui::GetForegroundDrawList();
     for (const auto &hint : hints) {
         const int cell = static_cast<int>(hint.icon);
-        const float cap_width = input_width(hint.icon);
-        if (has_icons) ui_image(icons, ImVec2(x, y), 1.5f * scale, {32 * cell, controller_hints ? 16 : 0, 32, 16});
-        else {
-            const unsigned face = !controller_hints ? MenuInk : hint.icon == HintIcon::Confirm ? 0x29634c :
-                hint.icon == HintIcon::Back ? 0x7b3d35 : hint.icon == HintIcon::Clear ? 0x765221 : MenuInk;
-            ui_rect(draw, x + 2 * scale, y + 2 * scale, cap_width, 24 * scale, MenuInk);
-            ui_rect(draw, x, y, cap_width, 24 * scale, MenuGold);
-            ui_rect(draw, x + 2 * scale, y + 2 * scale, cap_width - 4 * scale, 20 * scale, face);
-            draw->AddText(font, size, ImVec2(x + 7 * scale, y + 4 * scale), ui_color(MenuWhite), keys[controller_hints][cell]);
-        }
-        x += cap_width;
+        if (has_vryell) ui_image(vryell, ImVec2(x, y), pixel, {32 * cell, controller_hints ? 16 : 0, 32, 16});
+        else ui_image(drawn.icons, ImVec2(x, y), pixel, {smb3::HintCell * cell, controller_hints ? 16 : 0,
+                                                         drawn.width[controller_hints][cell], 16});
+        x += input_width(hint.icon);
         if (*hint.label) {
             x += 6 * scale;
             draw->AddText(font, size, ImVec2(x, y + 4 * scale), ui_color(MenuWhite), hint.label);
@@ -922,8 +943,14 @@ int ui_menu(const char *const *labels, int count, int &choice, float y, float sc
         const float left = center - font->CalcTextSizeA(size, 100000, 0, labels[i]).x / 2;
         ImGui::SetCursorScreenPos(ImVec2(center - 190 * scale, y));
         ImGui::PushID(i);
-        if (ImGui::InvisibleButton("menu option", ImVec2(380 * scale, (row_height - 2) * scale))) action = i;
-        if (ui_mouse && ImGui::IsItemHovered()) choice = i;
+        if (ImGui::InvisibleButton("menu option", ImVec2(380 * scale, (row_height - 2) * scale))) {
+            action = i;
+            menu_sound(MenuSound::Confirm);
+        }
+        if (ui_mouse && ImGui::IsItemHovered() && choice != i) {
+            choice = i;
+            menu_sound(MenuSound::Move);
+        }
         if (choice == i) ui_cursor(ImVec2(left - 42 * scale, y), scale);
         ImGui::PopID();
         ui_text(labels[i], size, y, 0xffffff, true);

@@ -9,6 +9,7 @@ constexpr int NoWorldY = -65536;
 struct ExtraSprite { int world_x = 0; uint8_t x = 0, y = 0xff, tile = 0; int world_y = NoWorldY; };
 inline std::array<ExtraSprite, 64> extra_sprites{}, displayed_extra_sprites{};
 inline std::array<uint8_t, 256> actor_sprites_before{};
+inline std::array<uint8_t, 8> actor_specials_before{};
 inline int drawing_actor = -1;
 inline bool drawing_active = false;
 inline int projectile_world = 0;
@@ -132,6 +133,49 @@ inline int fire_snake_tail_boundary(const uint8_t *ram, bool enabled) {
     return 0;
 }
 
+// The rotating ball platforms ($90-$93, bank 5) hide each of their seven balls whose world X is off the
+// NES camera's page ($B596). Run that test for every 256-pixel window of the wide view and keep a ball
+// any window shows; the draw writes its eight-bit X, and actor_drawing places it in the world.
+inline int ball_platform_visibility(const uint8_t *ram, uint16_t site, bool enabled) {
+    if (!wide_level(ram, enabled) || cyc_mod_isolated()) return 0;
+    CycModRegs registers{};
+    cyc_mod_regs(&registers);
+    const int camera = ram[0x12] * 256 + ram[0xfd];
+    const int left = std::max(0, world_left(ram)), last = std::max(left, world_left(ram) + cyc_video_width() - 256);
+    uint8_t hidden = 0xff;
+    bool done = true;
+    for (int window = left; done; window = std::min(window + 256, last)) {
+        cyc_mod_poke(0x12, window >> 8);
+        cyc_mod_poke(0xfd, window & 255);
+        CycModRegs call = registers;
+        done = cyc_mod_call_commit(site, &call);
+        hidden &= cyc_mod_peek(0x0c);
+        if (window == last) break;
+    }
+    cyc_mod_poke(0x12, camera >> 8);
+    cyc_mod_poke(0xfd, camera & 255);
+    // The real camera's run leaves the center's screen X ($0E) and the vertical test.
+    if (!done || !cyc_mod_call_commit(site, &registers)) return 0;
+    cyc_mod_poke(0x0c, cyc_mod_peek(0x0c) & hidden);
+    return 1;
+}
+
+// Their contact test ($B2B0) subtracts a ball's sprite X from Player_X - Horz_Scroll + 8 in eight bits, so
+// the player would stand on a ball the wide view shows 256 pixels away.
+inline int ball_platform_contact(const uint8_t *ram, bool enabled) {
+    if (!wide_level(ram, enabled)) return 0;
+    CycModRegs registers{};
+    cyc_mod_regs(&registers);
+    const int slot = registers.x;
+    if (slot >= 8) return 0;
+    const int camera = ram[0x12] * 256 + ram[0xfd];
+    const int ball = unwrap(cyc_mod_peek(0x203 + registers.y), ram[0x76 + slot] * 256 + ram[0x91 + slot] - camera);
+    if (std::abs(ram[0x75] * 256 + ram[0x90] - camera + 8 - ball) < 128) return 0;
+    registers.a = 255; // Outside the ROM's 9-pixel window: no contact.
+    cyc_mod_set_regs(&registers);
+    return 0;
+}
+
 inline int player_crush_boundary(const uint8_t *ram, bool enabled) {
     if (!wide_level(ram, enabled)) return 0;
     CycModRegs registers{};
@@ -191,7 +235,16 @@ inline int actor_drawing(const uint8_t *ram, bool enabled, bool begin) {
         drawing_actor = actor < 8 ? actor : -1;
         drawing_active = drawing_actor >= 0 && ram[0x661 + actor] != 0;
         std::copy_n(ram + 0x200, actor_sprites_before.size(), actor_sprites_before.begin());
+        for (int slot = 0; slot < 8; ++slot) actor_specials_before[slot] = cyc_mod_peek(SpecialId + slot);
     } else if (actor == drawing_actor && drawing_actor >= 0) {
+        // Some actors fill a projectile slot with their own loop, not past projectile_origin's hook:
+        // the Lava Lotus's fireballs (bank 3, $B0C6). They start at the actor's position.
+        for (int slot = 0; slot < 8; ++slot) {
+            const uint8_t id = cyc_mod_peek(SpecialId + slot);
+            if (!id || id == actor_specials_before[slot]) continue;
+            projectile_high(slot, 0x10 | ram[0x76 + actor]);
+            projectile_tag(slot, ram[0x91 + actor]);
+        }
         const int camera = ram[0x12] * 256 + ram[0xfd];
         const int world = ram[0x76 + actor] * 256 + ram[0x91 + actor];
         for (int sprite = 0; sprite < 64; ++sprite) {
@@ -253,7 +306,13 @@ inline void spawn_visible_actors(const uint8_t *ram, bool enabled) {
         }
         int slot = 4;
         while (slot >= 0 && ram[0x661 + slot]) --slot;
-        if (slot < 0) continue;
+        if (slot < 0) {
+            // With every slot taken, an actor whose origin is on screen would pop in once one frees.
+            // The NES only spawns at its screen edge, so it waits dormant until its origin leaves view.
+            if (x + 16 > world_left(ram) && x < world_left(ram) + cyc_video_width())
+                cyc_mod_poke(0x7b10 + index, cart[0x1b10 + index] | 0xc0);
+            continue;
+        }
         cyc_mod_poke(0x91 + slot, x & 255);
         cyc_mod_poke(0x76 + slot, x >> 8);
         cyc_mod_poke(0xa3 + slot, entry[2] << 4);

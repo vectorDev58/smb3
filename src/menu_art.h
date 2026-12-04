@@ -1,6 +1,9 @@
 #pragma once
 #include "pixels.h"
 #include <cstdlib>
+#include <cstring>
+#include <utility>
+#include <vector>
 
 namespace smb3 {
 constexpr uint32_t StageInk = 0xff221b1e;
@@ -19,12 +22,69 @@ inline uint32_t stage_fabric(uint32_t pixel, int column) {
     return dim(pixel, 255 - fold / 4 * 5);
 }
 
-inline uint32_t stage_backdrop(uint32_t pixel, int x, int y, int width, int height) {
+// strength 4 is the menus' spotlight; the title's scenery fills its sides and takes less.
+inline uint32_t stage_backdrop(uint32_t pixel, int x, int y, int width, int height, unsigned strength = 4) {
     const int column = (2 * x + 1 - width) * 32 / width;
     const int row = y * 32 / height - 18;
-    const unsigned shade = (column * column + row * row) / 84 * 4;
+    const unsigned shade = (column * column + row * row) / 84 * strength;
     if (pixel == color(0x0f)) return blend(StageInk, (shade << 24) | 0x08060a);
     return blend(pixel, (shade << 24) | 0xb17046);
+}
+
+// A wide title gets a layout drawn for it, after a fan's 16:9 redraw of the title screen
+// (miniluv73): the hill groups set in from the edges with shrubs outside them, four swirl clouds,
+// the small swirl away from the edge and two "?" blocks at the right. Pieces are rectangles of the
+// NES picture, placed by the NES column and background row where their top-left corner goes.
+struct TitlePlacement {
+    int x0, x1, y0, y1; // Source rectangle in NES columns and background rows
+    int left, top;      // Where (x0, y0) goes
+    bool moves;         // The source becomes stage; a copy leaves it in place
+};
+constexpr int TitleShrubSize = 16; // 1-1's floor shrub, tileset 1 metatile $86
+struct TitleShrubs { int left, count; }; // A row of shrubs on the floor, from this NES column
+struct TitleLayout {
+    std::vector<TitlePlacement> pieces;
+    std::vector<TitleShrubs> shrubs;
+    int blocks_left = 0, blocks_top = 0, right_hills_shift = 0;
+    bool wide = false;
+};
+
+inline TitleLayout title_layout(int width) {
+    TitleLayout layout;
+    const int margin = (width - 256) / 2;
+    if (margin < 40) return layout; // Narrow pictures keep the NES layout.
+    auto column = [&](int permille) { return width * permille / 1000 - margin; };
+    const int left_hills = column(60), right_hills = column(900) - 80; // The right shadow ends at 90%
+    layout.wide = true;
+    layout.right_hills_shift = right_hills - 192;
+    layout.pieces = {
+        {0, 64, 104, 192, left_hills, 104, true},
+        {192, 256, 104, 192, right_hills, 104, true},
+        {224, 256, 92, 104, right_hills + 32, 92, true},
+        {12, 50, 44, 64, column(30), 30, true},   // Top-left swirl
+        {204, 240, 28, 48, column(700), 44, true}, // Top-right swirl
+        // The small swirl the NES screen's edge touches stays on its rows, where the NES left-column clip is mended.
+        {0, 16, 92, 104, column(190), 92, true},
+        {204, 240, 28, 48, column(160), 60, false},
+        {204, 240, 28, 48, column(850), 66, false},
+    };
+    layout.shrubs = {{column(0) - 4, 2}, {column(1000) - 3 * TitleShrubSize + 4, 3}};
+    // Two more in each wide gap between the hills and the middle of the floor.
+    for (const auto &[from, to] : {std::pair{left_hills + 64, column(300)}, std::pair{column(700), right_hills}})
+        if (to - from >= 3 * TitleShrubSize) layout.shrubs.push_back({(from + to) / 2 - TitleShrubSize, 2});
+    layout.blocks_left = column(1000) - 34;
+    layout.blocks_top = 128;
+    return layout;
+}
+
+// Where a title actor's NES X (its left edge) goes: unchanged in the middle, where the intro's action
+// is, and stretched at the sides so the NES screen's edges meet the picture's. Actors then enter
+// and leave at the real edge.
+inline int title_actor_x(int x, int margin) {
+    constexpr int Left = 104, Right = 136, Last = 240; // Last: an actor flush with the right edge
+    if (x < Left) return x - margin * (Left - x) / Left;
+    if (x > Right) return x + margin * (x - Right) / (Last - Right);
+    return x;
 }
 
 inline std::array<uint8_t, 80> menu_glyph(const std::vector<uint8_t> &rom, unsigned character) {
@@ -84,6 +144,104 @@ inline std::array<uint8_t, 80> menu_glyph(const std::vector<uint8_t> &rom, unsig
     if (tilde) { result[2] = result[3] = result[5] = result[8 + 1] = result[8 + 4] = 1; }
     if (dots) result[2] = result[5] = 1;
     return result;
+}
+
+// Input hints drawn in the menus' style, for players without Vryell's icons: row 0 the keyboard, row 1
+// an Xbox-style controller. Each icon sits in a HintCell-wide cell; `width` is how much of it it uses.
+// Icon order: vertical, horizontal, confirm, back, start, clear, menu (HintIcon in frontend.cpp).
+constexpr int HintCell = 40, HintIcons = 7;
+struct HintArt { Image icons; std::array<std::array<int, HintIcons>, 2> width{}; };
+inline HintArt hint_art(const std::vector<uint8_t> &rom, bool spanish) {
+    constexpr uint32_t Ink = 0xff292823, Paper = 0xffffedca, Edge = 0xffd49648, White = 0xfffff9eb, Body = 0xff8f8c84;
+    HintArt art{{HintCell * HintIcons, 32, std::vector<uint32_t>(HintCell * HintIcons * 32)}, {}};
+    auto put = [&](int x, int y, uint32_t c) {
+        if (x >= 0 && y >= 0 && x < art.icons.width && y < art.icons.height) art.icons.pixels[y * art.icons.width + x] = c;
+    };
+    auto text = [&](int x, int y, const char *label, uint32_t c) { // The ROM's letters, 8 x 8
+        for (; *label; ++label, x += 8) {
+            const auto glyph = menu_glyph(rom, static_cast<unsigned char>(*label));
+            for (int gy = 0; gy < 8; ++gy)
+                for (int gx = 0; gx < 8; ++gx) if (glyph[(gy + 2) * 8 + gx]) put(x + gx, y + gy, c);
+        }
+    };
+    auto shape = [&](int x, int y, const char *const *rows, int height, uint32_t c) { // '#' marks
+        for (int r = 0; r < height; ++r)
+            for (int i = 0; rows[r][i]; ++i) if (rows[r][i] == '#') put(x + i, y + r, c);
+    };
+    // A key: ink outline with round corners, a paper face and a darker lower edge.
+    auto key = [&](int x, int y, int width) {
+        for (int i = 1; i < width - 1; ++i) { put(x + i, y, Ink); put(x + i, y + 14, Ink); }
+        for (int r = 1; r < 14; ++r) {
+            put(x, y + r, Ink); put(x + width - 1, y + r, Ink);
+            for (int i = 1; i < width - 1; ++i) put(x + i, y + r, r < 12 ? Paper : Edge);
+        }
+    };
+    static const char *const up[] = {"...#...", "..###..", ".#####.", "#######", "..###..", "..###..", "..###.."};
+    static const char *const down[] = {"..###..", "..###..", "..###..", "#######", ".#####.", "..###..", "...#..."};
+    static const char *const left[] = {"...#...", "..##...", ".######", "#######", ".######", "..##...", "...#..."};
+    static const char *const right[] = {"...#...", "...##..", "######.", "#######", "######.", "...##..", "...#..."};
+    static const char *const enter[] = {"........#", "........#", "..#.....#", ".##.....#", "#########", ".##......", "..#......"};
+    auto label_key = [&](int cell, const char *label) {
+        const int width = static_cast<int>(std::strlen(label)) * 8 + 4;
+        key(cell * HintCell, 0, width);
+        text(cell * HintCell + 2, 3, label, Ink);
+        art.width[0][cell] = width;
+    };
+    key(0, 0, 13); shape(3, 4, up, 7, Ink); key(14, 0, 13); shape(17, 4, down, 7, Ink); art.width[0][0] = 27;
+    key(HintCell, 0, 13); shape(HintCell + 3, 4, left, 7, Ink); key(HintCell + 14, 0, 13);
+    shape(HintCell + 17, 4, right, 7, Ink); art.width[0][1] = 27;
+    for (const int cell : {2, 4}) { key(cell * HintCell, 0, 15); shape(cell * HintCell + 3, 4, enter, 7, Ink); art.width[0][cell] = 15; }
+    label_key(3, "ESC");
+    label_key(5, spanish ? "SUPR" : "DEL");
+    label_key(6, "ESC");
+    // The controller: a round face button with its letter, a cross-shaped pad, Start and a bumper.
+    // A 15-pixel circle drawn by hand: the first and last column of the face on each row.
+    static constexpr int face[15][2] = {{5, 9}, {3, 11}, {2, 12}, {1, 13}, {1, 13}, {0, 14}, {0, 14}, {0, 14},
+                                         {0, 14}, {0, 14}, {1, 13}, {1, 13}, {2, 12}, {3, 11}, {5, 9}};
+    auto round = [&](int x, int y, uint32_t fill, const char *letter) {
+        for (int r = 0; r < 15; ++r)
+            for (int i = face[r][0]; i <= face[r][1]; ++i) {
+                const bool rim = r == 0 || r == 14 || i == face[r][0] || i == face[r][1] ||
+                    i < face[r - 1][0] || i > face[r - 1][1] || i < face[r + 1][0] || i > face[r + 1][1];
+                put(x + i, y + r, rim ? Ink : fill);
+            }
+        text(x + 4, y + 4, letter, White);
+    };
+    auto pad = [&](int x, int y, bool vertical) {
+        auto inside = [](int dx, int dy) { return (std::abs(dx) <= 2 && std::abs(dy) <= 7) || (std::abs(dy) <= 2 && std::abs(dx) <= 7); };
+        for (int r = 0; r < 15; ++r)
+            for (int i = 0; i < 15; ++i) {
+                const int dx = i - 7, dy = r - 7;
+                if (!inside(dx, dy)) continue;
+                const bool rim = !inside(dx - 1, dy) || !inside(dx + 1, dy) || !inside(dx, dy - 1) || !inside(dx, dy + 1);
+                const bool lit = vertical ? std::abs(dx) <= 1 && std::abs(dy) >= 4 : std::abs(dy) <= 1 && std::abs(dx) >= 4;
+                put(x + i, y + r, rim ? Ink : lit ? White : Body);
+            }
+    };
+    pad(0, 16, true); art.width[1][0] = 15;
+    pad(HintCell, 16, false); art.width[1][1] = 15;
+    round(2 * HintCell, 16, 0xff2bb143, "A"); art.width[1][2] = 15;
+    round(3 * HintCell, 16, 0xffde4866, "B"); art.width[1][3] = 15;
+    round(5 * HintCell, 16, 0xfff0c351, "Y"); art.width[1][5] = 15;
+    for (int r = 0; r < 11; ++r) // Start: a pill with three lines
+        for (int i = 0; i < 19; ++i) {
+            const bool corner = (r == 0 || r == 10) && (i < 2 || i > 16);
+            if (corner) continue;
+            const bool rim = r == 0 || r == 10 || i == 0 || i == 18 || ((r == 1 || r == 9) && (i == 1 || i == 17));
+            const bool line = (r == 3 || r == 5 || r == 7) && i >= 6 && i <= 12;
+            put(4 * HintCell + i, 18 + r, rim ? Ink : line ? White : Body);
+        }
+    art.width[1][4] = 19;
+    for (int r = 0; r < 12; ++r) // RB: a shoulder bumper, rounder on top
+        for (int i = 0; i < 22; ++i) {
+            const int inset = r == 0 ? 3 : r == 1 ? 1 : 0;
+            if (i < inset || i >= 22 - inset) continue;
+            const bool rim = r == 0 || r == 11 || i == inset || i == 21 - inset || (r == 1 && (i == 1 || i == 20));
+            put(6 * HintCell + i, 18 + r, rim ? Ink : Body);
+        }
+    text(6 * HintCell + 3, 20, "RB", White);
+    art.width[1][6] = 22;
+    return art;
 }
 
 struct MenuArt { Image title, scenery, curtain, cursor; };
