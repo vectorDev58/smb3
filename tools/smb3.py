@@ -99,7 +99,7 @@ def build(native=False):
                "-DCMAKE_BUILD_TYPE=Release", f"-DSMB3_NATIVE_RECOMP={'ON' if native else 'OFF'}"]
     if not (ROOT / "build/CMakeCache.txt").exists() and not os.environ.get("CMAKE_GENERATOR"):
         if sys.platform == "win32":
-            command += ["-G", "Visual Studio 17 2022", "-A", "x64"]
+            command += ["-A", "x64"]  # CMake picks the newest Visual Studio installed.
         elif shutil.which("ninja"):
             command += ["-G", "Ninja"]
     run(command)

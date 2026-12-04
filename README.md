@@ -130,7 +130,7 @@ python3 tools/smb3.py build
 
 **Windows x86-64**
 
-Install Visual Studio 2022 or its Build Tools with **Desktop development with C++** and a Windows SDK. Have Git, CMake, and Python available on your PATH. The build compiles the pinned SDL2 source into the executable.
+Install Visual Studio 2022 or newer, or its Build Tools, with **Desktop development with C++** and a Windows SDK. Have Git, CMake, and Python available on your PATH. The build compiles the pinned SDL2 source into the executable.
 
 ```powershell
 py -3 tools/smb3.py build
