@@ -990,12 +990,15 @@ void draw_map(uint32_t *out, int width, int origin, const uint32_t *native, cons
     draw_player_name(ram);
     const unsigned map_power = ram[0x3f3];
     const bool cloud_power = map_power == 7;
+    // The first color to reach the top count wins a tie, the same on every standard library.
     std::unordered_map<uint32_t, int> counts;
-    for (int y = 32; y < 184; ++y)
-        for (int x = 16; x < 240; ++x) ++counts[background[y * 256 + x]];
     uint32_t ground = 0;
     int maximum = 0;
-    for (const auto &entry : counts) if (entry.second > maximum) { maximum = entry.second; ground = entry.first; }
+    for (int y = 32; y < 184; ++y)
+        for (int x = 16; x < 240; ++x) {
+            const uint32_t pixel = background[y * 256 + x];
+            if (++counts[pixel] > maximum) { maximum = counts[pixel]; ground = pixel; }
+        }
     const uint32_t ground_color = recolor(ground);
     // The remastered board floats over its world's scenery and follows the ROM's palette fades.
     const unsigned light = palette_fade_light();
