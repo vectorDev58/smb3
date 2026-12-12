@@ -27,7 +27,7 @@ To report slowness, open `diagnostics.cmd` on Windows or run `./diagnostics.sh` 
 
 SMB3's own 2-player mode takes turns, and only the battle mini-game is simultaneous. Choose **Co-op** in character selection to play every level together, then choose player 2's character: any of the four except player 1's, Toad and Toadette included when the art ZIP or the resource packs are installed. Each character keeps their own art, poses, and suit colors. Player 1 gets the first controller and player 2 the second. With only one controller and player 1 on **Keyboard + controller**, player 1 plays on the keyboard and player 2 on that controller. To change who plays on what, see **Settings → Controls** below.
 
-Player 2 can also drop in at any time during a one-player game, as in Wonder: they press **Start** or **Select** on their own controller (or their Start or Select key) and appear beside player 1. Pressing anything else on that controller, or plugging it in, shows **2P JOIN** with the button to press in the status bar. With a single controller that player 1 plays on, Start still pauses and Select joins. Continuing a co-op save works the same way: player 2 is not there until they press Select, so nobody drifts along in a bubble without a controller.
+Player 2 can also drop in at any time during a one-player game, as in Wonder: they press **Start** or **Select** on their own controller (or their Start or Select key) and appear beside player 1. Pressing anything else on that controller, or plugging it in, shows **2P JOIN** with the button to press in the status bar. With a single controller that player 1 plays on, Start still pauses and Select joins. With the floating HUD each player has their own P-meter, after their initial and lit in their character's color. Continuing a co-op save works the same way: player 2 is not there until they press Start or Select, so nobody drifts along in a bubble without a controller.
 
 It plays like Super Mario Bros. Wonder's co-op. Both players use the game's own rules for running, jumping, power-ups, blocks, enemies, shells, and fireballs, and they pass through each other. The camera follows the leader, who wears a small crown. Enemies and their fireballs, hammers, and boomerangs can hit either player.
 
@@ -96,7 +96,7 @@ The ZIP is for non-commercial use, with its credits page and `credits/` included
 
 **Settings → Display** controls the aspect mode and window scale. With VSync on a 60 Hz or 120 Hz display, the game runs at the display's rate, 0.16% slower than an NES, as RetroArch does: otherwise the picture would skip every 10 seconds to catch up. **Settings → Controls** lets you remap the controls for each player, choose who plays on the keyboard (its input row), and choose each player's controller in the **Controller** row: **Auto** or one of those connected, which rumbles when chosen. Giving player 2 the controller player 1 had swaps them. A player moved to the keyboard without keys of their own takes the other player's keys. **Settings → Practice** opens the tools for level selection, powers, and lives.
 
-**Settings → Remastered** works like the visual options of Super Mario Bros. Remastered. **Visual style** switches between the remastered art and the original NES colors and tiles. Both styles keep the widescreen view, the menus, and the save. Shadows, background particles, parallax, the HUD layout (split panels or the NES status bar), and the star effect (classic or rainbow) each have their own switch.
+**Settings → Remastered** works like the visual options of Super Mario Bros. Remastered. **Visual style** switches between the remastered art and the original NES colors and tiles. Both styles keep the widescreen view, the menus, and the save. Shadows, background particles, parallax, the HUD layout, and the star effect (classic or rainbow) each have their own switch. The HUD is **Floating** by default: the status bar's own coins, P-meter, world, lives, score and time float at the top corners without a panel (only the end-of-level cards keep their frames), and the playfield sits on the picture's bottom edge with the level going on above it. Players, enemies and their projectiles stay in view when they go up there, above the original screen's top edge. Its power selector lines the items up along the bottom edge, each in its colors, the highlighted one outlined in white. The NES status bar and its panels split to the screen edges are the other two choices.
 
 ### Menu language
 
@@ -174,8 +174,8 @@ python3 tools/smb3.py source-zip
 Packages appear in `dist/`. Maintainers can push a version tag to create a draft GitHub release.
 
 ```sh
-git tag v0.5.0
-git push origin v0.5.0
+git tag v0.6.0
+git push origin v0.6.0
 ```
 
 After both builds pass, the workflow attaches both platform archives and the source ZIP to the draft. Review and publish it from **Releases** when ready.

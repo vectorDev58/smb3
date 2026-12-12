@@ -8,10 +8,12 @@
 #include "cyc_run.h"
 #include "cyc_video.h"
 #include "frontend.h"
+#include "hud.h"
 #include "menu_art.h"
 #include "settings.h"
 #include "ui_language.h"
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <unordered_map>
 
@@ -26,7 +28,19 @@ constexpr uint32_t GoalBlack = 0xff000000;
 std::unordered_map<uint32_t, unsigned> frame_colors;
 std::array<uint32_t, NativeWidth * Height> background;
 std::vector<uint32_t> sprite_layer;
+// Rows above the playfield that a level's sprites may use: the floating HUD's picture goes on there.
+// sprite_rows is sprite_layer from the playfield's first row.
+int sprite_ceiling = 0;
+uint32_t *sprite_rows = nullptr;
+uint8_t line_mask(int y) { return cyc_render_line_mask(std::clamp(y, 0, Height - 1)); }
 std::array<uint8_t, 32 * 32> original_player;
+bool hud_floats() { return settings.hud == smb3::HudFloating; }
+// Without the status bar's band the playfield moves down to the bottom edge, and the scene goes on above it
+// for these rows, where the HUD floats.
+int scene_lift() { return hud_floats() ? Height - PlayfieldHeight : 0; }
+int scene_height() { return PlayfieldHeight + scene_lift(); }
+// The map's board and the bonus games' panel only move halfway, to the middle of the picture.
+int panel_drop() { return scene_lift() / 2; }
 struct FrameSnapshot {
     std::array<uint8_t, 256> oam;
     std::array<uint8_t, 2048> ram;
@@ -73,6 +87,8 @@ void snapshot() {
     if (cart && frame_snapshot.cart_size) std::copy_n(cart, frame_snapshot.cart_size, frame_snapshot.cart.begin());
     frame_snapshot.valid = true;
     smb3::displayed_extra_sprites = smb3::extra_sprites;
+    smb3::displayed_top_sprites.swap(smb3::top_sprites);
+    smb3::top_sprites.clear();
     hw_observe_line = following_line > 1 ? following_line : -1;
     cyc_run_observer = following_line > 1 ? following_observer : nullptr;
 }
@@ -162,14 +178,16 @@ void cloud(uint32_t *out, int width, int left, int top, int span, uint32_t sky) 
     }
 }
 
+// out is the playfield's first row; above it are `above` more rows of the picture. A sky continues its
+// first row up there.
 void backdrop_layer(uint32_t *out, int width, const Image &layer, int horizontal, int top, unsigned opacity,
-                    int tick = 0, int frame_ticks = 0) {
+                    int tick = 0, int frame_ticks = 0, int above = 0, bool sky = false) {
     if (layer.empty()) return;
     const auto frame = smb3::backdrop_frame(layer, tick, frame_ticks);
     if (!frame.width) return;
     const int start = smb3::wrap(horizontal, frame.width);
-    for (int y = std::max(0, -top); y < std::min(PlayfieldHeight, layer.height - top); ++y) {
-        const uint32_t *row = layer.pixels.data() + (y + top) * layer.width + frame.left;
+    for (int y = sky ? -above : std::max(-above, -top); y < std::min(PlayfieldHeight, layer.height - top); ++y) {
+        const uint32_t *row = layer.pixels.data() + std::max(0, y + top) * layer.width + frame.left;
         int column = start;
         for (int x = 0; x < width; ++x) {
             const uint32_t pixel = row[column];
@@ -196,9 +214,9 @@ void ambient_particles(uint32_t *out, int width, int camera_left, int tick, smb3
     constexpr int period = 384;
     const int count = atmosphere == Atmosphere::Snow ? 20 : 12;
     for (int i = 0; i < count; ++i) {
-        const int phase = (tick / (3 + i % 3) + i * 37) % (PlayfieldHeight + 4);
-        const int y = (rising ? PlayfieldHeight - phase : phase) - 2;
-        if (y < 1 || y + 1 >= PlayfieldHeight) continue;
+        const int phase = (tick / (3 + i % 3) + i * 37) % (scene_height() + 4);
+        const int y = (rising ? scene_height() - phase : phase) - 2;
+        if (y < 1 || y + 1 >= scene_height()) continue;
         const int drift = atmosphere == Atmosphere::Wind ? tick / 3 : ((phase / 3 + i) & 7) - 4;
         for (int x = smb3::wrap(i * 97 - offset + drift, period); x < width; x += period) {
             if (atmosphere == Atmosphere::Bubbles && x > 0 && x + 1 < width) {
@@ -215,17 +233,21 @@ void ambient_particles(uint32_t *out, int width, int camera_left, int tick, smb3
     }
 }
 
-void backdrop(uint32_t *out, int width, int camera_left, int camera_y, const smb3::Backdrop &style, int tick) {
+// The layers stand on the playfield's bottom edge; `above` rows of the picture before the playfield show
+// what each layer has higher up, so nothing is stretched.
+void backdrop(uint32_t *picture, int width, int camera_left, int camera_y, const smb3::Backdrop &style, int tick,
+              int above = 0) {
+    uint32_t *const out = picture + above * width;
     const int vertical = style.atmosphere == smb3::Atmosphere::Bubbles ? 0 : smb3::backdrop_height(camera_y) / 2;
-    std::fill_n(out, width * PlayfieldHeight, style.base);
-    std::fill_n(out + width * PlayfieldHeight, width * (Height - PlayfieldHeight), 0xff21343b);
+    std::fill_n(picture, width * (above + PlayfieldHeight), style.base);
+    std::fill_n(out + width * PlayfieldHeight, width * (Height - PlayfieldHeight - above), 0xff21343b);
     static const Image missing;
     const Image &sky = style.sky ? image(std::string("Backgrounds/") + style.sky) : missing;
     const int drift = style.fallback_clouds && !style.sky_frame_ticks ? tick / 15 : 0;
     const int sky_offset = layer_offset(camera_left, width, 10) + drift;
     const bool has_sky = smb3::backdrop_frame(sky, tick, style.sky_frame_ticks).width > 0;
     if (has_sky) {
-        backdrop_layer(out, width, sky, sky_offset, style.sky_row, style.sky_opacity, tick, style.sky_frame_ticks);
+        backdrop_layer(out, width, sky, sky_offset, style.sky_row, style.sky_opacity, tick, style.sky_frame_ticks, above, true);
     } else if (style.fallback_clouds) {
         constexpr int Period = 416;
         const int offset = smb3::wrap(sky_offset, Period);
@@ -247,7 +269,7 @@ void backdrop(uint32_t *out, int width, int camera_left, int camera_y, const smb
     const int hills_offset = layer_offset(camera_left, width, 4);
     if (!hills.empty()) {
         const int top = vertical + hills.height - PlayfieldHeight + 8;
-        backdrop_layer(out, width, hills, hills_offset, top, style.hills_opacity);
+        backdrop_layer(out, width, hills, hills_offset, top, style.hills_opacity, 0, 0, above);
         // Distant ground fills the 8 rows under the hills and holds them up where pits and lakes show it.
         // Nearer than the hills, it is a little more solid.
         const smb3::HillsGround ground = smb3::hills_ground(style.hills);
@@ -272,15 +294,15 @@ void backdrop(uint32_t *out, int width, int camera_left, int camera_y, const smb
             previous = style;
         }
         backdrop_layer(out, width, far, layer_offset(camera_left, width, 7),
-                       vertical / 2 + far.height - PlayfieldHeight, 255);
-        backdrop_layer(out, width, near, hills_offset, vertical + near.height - PlayfieldHeight, 255);
+                       vertical / 2 + far.height - PlayfieldHeight, 255, 0, 0, above);
+        backdrop_layer(out, width, near, hills_offset, vertical + near.height - PlayfieldHeight, 255, 0, 0, above);
     }
     if (style.cloud_overlay) {
         const Image &clouds = image(style.cloud_overlay);
         const int row = (clouds.height - PlayfieldHeight) / 2 + vertical / 6;
-        backdrop_layer(out, width, clouds, layer_offset(camera_left, width, 5), row, 220);
+        backdrop_layer(out, width, clouds, layer_offset(camera_left, width, 5), row, 220, 0, 0, above);
     }
-    ambient_particles(out, width, camera_left, tick, style.atmosphere);
+    ambient_particles(picture, width, camera_left, tick, style.atmosphere);
 }
 
 int camera_x(const uint8_t *ram) {
@@ -333,7 +355,7 @@ void lava_glow(uint32_t *out, int width, const std::vector<LavaTop> &tops, unsig
     for (const auto &top : tops)
         for (int dy = 1; dy <= 32; ++dy) {
             const int y = top.y + 4 - dy;
-            if (y < 0 || y >= PlayfieldHeight) continue;
+            if (y < 0 || y >= scene_height()) continue;
             const uint32_t glow = smb3::dim(static_cast<uint32_t>(33 - dy) * 3 << 24 | 0xff7a2c, light);
             for (int x = std::max(0, top.x); x < std::min(width, top.x + 16); ++x)
                 out[y * width + x] = smb3::blend(out[y * width + x], glow);
@@ -348,7 +370,7 @@ void lava_embers(uint32_t *out, int width, const std::vector<LavaTop> &tops, int
             const uint32_t color = smb3::dim(ember.color, light);
             for (int y = top.y + 4 + ember.dy; y < top.y + 4 + ember.dy + ember.size; ++y)
                 for (int x = top.x + ember.dx; x < top.x + ember.dx + ember.size; ++x)
-                    if (x >= 0 && x < width && y >= 0 && y < PlayfieldHeight)
+                    if (x >= 0 && x < width && y >= 0 && y < scene_height())
                         out[y * width + x] = smb3::blend(out[y * width + x], color);
         }
 }
@@ -608,7 +630,7 @@ unsigned tile_nes_color(const PlayerTiles &tiles, unsigned attributes, unsigned 
 }
 
 void paint_player(const PlayerArt &art, const PlayerTiles &tiles, const uint8_t *ram, int who, int width,
-                  const std::vector<uint8_t> &opaque, const uint8_t *pipe_cover = nullptr) {
+                  const uint8_t *opaque, const uint8_t *pipe_cover = nullptr) {
     const auto colors = character_colors(who, smb3::reference_form(ram[0xed], ram[0xee]));
     const unsigned light = scenery_light(ram);
     const bool star = ram[0x553] || ram[0x555];
@@ -628,7 +650,7 @@ void paint_player(const PlayerArt &art, const PlayerTiles &tiles, const uint8_t 
     for (int y = 0; y < 32; ++y)
         for (int x = 0; x < 32; ++x) {
             const int px = art.x + x, py = art.y + y;
-            if (px < 0 || px >= width || py < 0 || py >= PlayfieldHeight || !(cyc_render_line_mask(py) & 0x10)) continue;
+            if (px < 0 || px >= width || py < -sprite_ceiling || py >= PlayfieldHeight || !(line_mask(py) & 0x10)) continue;
             if (in_pipe) {
                 const int position = vertical_pipe ? py : px;
                 const int first = vertical_pipe ? art.bounds.top : art.bounds.left;
@@ -644,14 +666,14 @@ void paint_player(const PlayerArt &art, const PlayerTiles &tiles, const uint8_t 
             const uint32_t color = rainbow ? smb3::rainbow(art.rom_tiles ? rom : colors[role], rainbow_phase + py * 6) :
                 art.rom_tiles ? rom : star ? smb3::sprite_color(nes) : smb3::dim(colors[role], light);
             const int i = py * width + px;
-            sprite_layer[i] = smb3::sprite_priority(sprite_layer[i], color, art.attributes & 0x20, opaque[i]);
+            sprite_rows[i] = smb3::sprite_priority(sprite_rows[i], color, art.attributes & 0x20, opaque[i]);
         }
 }
 
 // The ROM's own tiles of a player drawn apart from the frame's OAM: the co-op partner as Mario, or
 // the first three, its Kuribo's shoe, in their own colors.
 void draw_player_tiles(const PlayerTiles &tiles, const uint8_t *ram, int who, int width,
-                       const std::vector<uint8_t> &opaque, int count = 6) {
+                       const uint8_t *opaque, int count = 6) {
     const bool star = ram[0x553] || ram[0x555];
     for (int slot = count - 1; slot >= 0; --slot) {
         const uint8_t *sprite = tiles.oam + slot * 4;
@@ -660,7 +682,7 @@ void draw_player_tiles(const PlayerTiles &tiles, const uint8_t *ram, int who, in
         const int h = cyc_render_line_sprite16(std::clamp(top, 0, Height - 1)) ? 16 : 8;
         for (int y = 0; y < h; ++y) {
             const int py = top + y;
-            if (py < 0 || py >= PlayfieldHeight || !(cyc_render_line_mask(py) & 0x10)) continue;
+            if (py < -sprite_ceiling || py >= PlayfieldHeight || !(line_mask(py) & 0x10)) continue;
             const auto row = sprite_row(sprite, y, tiles.banks);
             for (int x = 0; x < 8; ++x) {
                 const int px = tiles.left[slot] + x;
@@ -669,7 +691,7 @@ void draw_player_tiles(const PlayerTiles &tiles, const uint8_t *ram, int who, in
                 const int i = py * width + px;
                 const unsigned nes = tile_nes_color(tiles, sprite[2], value);
                 const uint32_t color = count == 6 ? player_color(nes, ram[0xed], star, who) : smb3::sprite_color(nes);
-                sprite_layer[i] = smb3::sprite_priority(sprite_layer[i], color, sprite[2] & 0x20, opaque[i]);
+                sprite_rows[i] = smb3::sprite_priority(sprite_rows[i], color, sprite[2] & 0x20, opaque[i]);
             }
         }
     }
@@ -711,7 +733,7 @@ void draw_away_partner(uint32_t *out, int width, int origin, int camera, const u
         for (int x = 0; x < 32; ++x) {
             const uint32_t pixel = picture[y * 32 + x];
             const int px = center_x - 16 + x, py = center_y - 16 + y;
-            if (!pixel || px < 0 || px >= width || py < 0 || py >= PlayfieldHeight) continue;
+            if (!pixel || px < 0 || px >= width || py < -sprite_ceiling || py >= PlayfieldHeight) continue;
             uint32_t &target = out[py * width + px];
             target = coop.ghost ? smb3::blend(target, (pixel & 0xffffff) | 0x90000000) : pixel;
         }
@@ -719,7 +741,7 @@ void draw_away_partner(uint32_t *out, int width, int origin, int camera, const u
     for (int dy = -17; dy <= 17; ++dy)
         for (int dx = -17; dx <= 17; ++dx) {
             const int distance = dx * dx + dy * dy, px = center_x + dx, py = center_y + dy;
-            if (distance > 17 * 17 || px < 0 || px >= width || py < 0 || py >= PlayfieldHeight) continue;
+            if (distance > 17 * 17 || px < 0 || px >= width || py < -sprite_ceiling || py >= PlayfieldHeight) continue;
             const bool shine = (dx + 8) * (dx + 8) + (dy + 8) * (dy + 8) <= 6;
             uint32_t &target = out[py * width + px];
             target = smb3::blend(target, shine ? 0xe0ffffffu : distance >= 15 * 15 ? 0xc8e8f8ffu : 0x3090d0ffu);
@@ -731,7 +753,7 @@ void draw_crown(uint32_t *out, int width, const PlayerBounds &lead) {
     static constexpr const char *const crown[] = {"g..g..g", "gg.g.gg", "ggggggg", "grgbgrg", "ggggggg"};
     const int left = (lead.left + lead.right + 1) / 2 - 3, top = lead.top - 8;
     auto paint = [&](int x, int y, uint32_t color) {
-        if (x >= 0 && x < width && y >= 0 && y < PlayfieldHeight) out[y * width + x] = color;
+        if (x >= 0 && x < width && y >= -sprite_ceiling && y < PlayfieldHeight) out[y * width + x] = color;
     };
     for (int y = -1; y <= 5; ++y)
         for (int x = -1; x <= 7; ++x) {
@@ -745,11 +767,30 @@ void draw_crown(uint32_t *out, int width, const PlayerBounds &lead) {
                 paint(left + x, top + y, crown[y][x] == 'r' ? 0xffe8402c : crown[y][x] == 'b' ? 0xff4c8cf8 : 0xfff8c838);
 }
 
-void draw_sprites(uint32_t *out, int width, int origin, const uint8_t *ram,
-                  const std::vector<uint8_t> &opaque) {
+// Above the top edge the ROM hides a player's rows (Y = $FF) after placing them: their tiles stay, and
+// Player_AboveTop ($0544) with Player_SpriteY ($B4) still give the top row's height. The six sprites come
+// back 64 rows lower, for a PlayerTiles rise 64 smaller. The top row (slots 3-5) is at the sprite Y and the
+// bottom row 16 lower; upside down ($EF bit 7) they swap.
+bool raise_hidden_player(const uint8_t *sprites, const uint8_t *ram, std::array<uint8_t, 24> &raised) {
+    if (!sprite_ceiling || !(ram[0x544] & 0x80)) return false;
+    const int top = int16_t(ram[0x544] << 8 | ram[0xb4]);
+    if (top < -64) return false;
+    const bool upside_down = ram[0xef] & 0x80;
+    std::copy_n(sprites, raised.size(), raised.begin());
+    for (int slot = 0; slot < 6; ++slot) {
+        const int y = sprites[slot * 4];
+        raised[slot * 4] = y == 0xff ? uint8_t(top + ((slot >= 3) != upside_down ? 0 : 16) + 64) :
+            y >= 0xf0 ? 0xff : uint8_t(y + 64);
+    }
+    return true;
+}
+
+// The playfield's sprites. out and opaque start at the playfield's first row, with sprite_ceiling rows of
+// the picture above it.
+void draw_sprites(uint32_t *out, int width, int origin, const uint8_t *ram, const uint8_t *opaque) {
     const int lead_index = lead_character(); // The player in RAM, whose sprites are in OAM.
-    auto &sprites = sprite_layer;
-    sprites.assign(width * PlayfieldHeight, 0);
+    sprite_layer.assign(width * (sprite_ceiling + PlayfieldHeight), 0);
+    uint32_t *const sprites = sprite_rows = sprite_layer.data() + sprite_ceiling * width;
     const uint8_t *sprites_oam = oam();
     const int first = ram[0x58e] / 4; // Player_SprOff
     const int camera = ram[0x3ef] ? 0 : camera_x(ram);
@@ -795,6 +836,12 @@ void draw_sprites(uint32_t *out, int width, int origin, const uint8_t *ram,
     if (width > 256 && !ram[0x3ef])
         place_screen_effects(positions, grouped);
     PlayerTiles lead_tiles{sprites_oam + std::min(first, 58) * 4};
+    std::array<uint8_t, 24> raised_lead;
+    if (first <= 58 && raise_hidden_player(lead_tiles.oam, ram, raised_lead)) {
+        lead_tiles.oam = raised_lead.data();
+        lead_tiles.rise = -64;
+        for (int slot = 0; slot < 6; ++slot) tops[first + slot] = lead_tiles.top(slot);
+    }
     for (int slot = 0; slot < 6; ++slot) lead_tiles.left[slot] = origin + positions[std::min(first, 58) + slot];
     const bool holding_wand = ram[0x70a] == 10 && ram[0x7bd] >= 3 && ram[0x7bd] <= 7; // Level_GetWandState
     const PlayerArt lead = first <= 58 ? player_art(ram, lead_index, lead_tiles, holding_wand) : PlayerArt{};
@@ -828,6 +875,11 @@ void draw_sprites(uint32_t *out, int width, int origin, const uint8_t *ram,
         PlayerTiles tiles{coop.sprites.data(), coop.banks.data(), smb3::coop_palettes ?
             smb3::coop_palettes + (suit < 2 || suit == 3 ? 0 : std::min(suit, 7)) * 4 : nullptr};
         tiles.rise = coop.scroll_y - ram[0x543]; // Level_VertScroll then and now
+        std::array<uint8_t, 24> raised_partner;
+        if (raise_hidden_player(tiles.oam, partner_ram.data(), raised_partner)) {
+            tiles.oam = raised_partner.data();
+            tiles.rise -= 64;
+        }
         const int relative_x = smb3::coop_x(coop.partner.data()) - coop.scroll_x;
         for (int slot = 0; slot < 6; ++slot)
             tiles.left[slot] = origin + coop.scroll_x + smb3::unwrap(coop.sprites[slot * 4 + 3], relative_x) - camera;
@@ -837,6 +889,24 @@ void draw_sprites(uint32_t *out, int width, int origin, const uint8_t *ram,
         else {
             paint_player(art, tiles, partner_ram.data(), who, width, opaque);
             if (art.shoe) draw_player_tiles(tiles, partner_ram.data(), who, width, opaque, 3);
+        }
+    }
+    // Actors and enemy projectiles above the top edge, from their isolated reruns (src/actors.h).
+    for (const auto &above : smb3::displayed_top_sprites) {
+        const uint8_t sprite[4] = {0, above.tile, above.attributes, 0};
+        const int left = origin + above.world_x - camera, top = above.world_y - camera_y + 1;
+        for (int y = 0; y < (cyc_render_line_sprite16(1) ? 16 : 8); ++y) {
+            const int py = top + y;
+            if (py < -sprite_ceiling || py >= 0) continue;
+            const auto row = sprite_row(sprite, y);
+            for (int x = 0; x < 8; ++x) {
+                const int px = left + x;
+                const unsigned value = row.pixel(x);
+                if (!value || px < 0 || px >= width) continue;
+                const int i = py * width + px;
+                const uint32_t color = smb3::sprite_color(sprite_palette(16 + (above.attributes & 3) * 4 + value));
+                sprites[i] = smb3::sprite_priority(sprites[i], color, above.attributes & 0x20, opaque[i]);
+            }
         }
     }
     // The ROM still controls timing, visibility and priority for every character.
@@ -849,9 +919,9 @@ void draw_sprites(uint32_t *out, int width, int origin, const uint8_t *ram,
             continue;
         }
         const int h = cyc_render_line_sprite16(std::clamp(top, 0, Height - 1)) ? 16 : 8;
-        for (int y = std::max(0, -top); y < h && y + top < PlayfieldHeight; ++y) {
+        for (int y = std::max(0, -sprite_ceiling - top); y < h && y + top < PlayfieldHeight; ++y) {
             const int py = top + y;
-            if (!(cyc_render_line_mask(py) & 0x10)) continue;
+            if (!(line_mask(py) & 0x10)) continue;
             const auto row = sprite_row(sprite, y);
             for (int x = 0; x < 8 && x + left < width; ++x) {
                 const int px = left + x;
@@ -868,9 +938,11 @@ void draw_sprites(uint32_t *out, int width, int origin, const uint8_t *ram,
             }
         }
     }
-    if (settings.shadows) smb3::shadow(out, width, PlayfieldHeight, sprites, 3, 4, opaque.data());
-    for (size_t i = 0; i < sprites.size(); ++i)
-        if (sprites[i]) out[i] = sprites[i];
+    uint32_t *const picture = out - sprite_ceiling * width;
+    if (settings.shadows)
+        smb3::shadow(picture, width, sprite_ceiling + PlayfieldHeight, sprite_layer, 3, 4, opaque - sprite_ceiling * width);
+    for (size_t i = 0; i < sprite_layer.size(); ++i)
+        if (sprite_layer[i]) picture[i] = sprite_layer[i];
     if (smb3::coop.enabled && smb3::coop.present) {
         if (!smb3::coop_partner_active()) draw_away_partner(out, width, origin, camera, ram);
         if (lead.bounds.visible() && !ram[0xf1]) draw_crown(out, width, lead.bounds);
@@ -895,6 +967,20 @@ uint32_t hud_color(uint32_t native_pixel) {
     return pixel == smb3::color(0x0f) ? HudBand : pixel;
 }
 
+// A character's initial in the 6 x 5 box of the <M> badge: L for Luigi, T for Toad and Toadette. Mario keeps the ROM's M.
+void paint_badge_letter(uint32_t *out, int width, int left, int top, int character) {
+    if (character < 1 || character > 3) return;
+    static constexpr const char *const letters[][5] = {
+        {"oo....", "oo....", "oo....", "oo....", "oooooo"},
+        {"oooooo", "..oo..", "..oo..", "..oo..", "..oo.."}};
+    static constexpr uint32_t colors[] = {0, 0xffb4e987, 0xffb6dcfc, 0xfffad5ee};
+    const auto &letter = letters[character == 1 ? 0 : 1];
+    for (int y = 0; y < 5; ++y)
+        for (int x = 0; x < 6; ++x)
+            if (left + x >= 0 && left + x < width && top + y >= 0 && top + y < Height)
+                out[(top + y) * width + left + x] = letter[y][x] == 'o' ? colors[character] : HudBand;
+}
+
 // Player 1's badge shows the chosen character's initial in the 6 x 5 box where the ROM draws <M>.
 // The letter is only replaced while the bar shows that exact M, so the flip animation is untouched.
 void draw_badge(uint32_t *out, int width, int left, const uint32_t *native, const uint8_t *ram) {
@@ -911,36 +997,34 @@ void draw_badge(uint32_t *out, int width, int left, const uint32_t *native, cons
     };
     // The map's status bar sits one row higher than the levels'.
     const int top = shows_mario(212) ? 212 : shows_mario(211) ? 211 : 0;
-    if (!top) return;
-    static constexpr const char *const letters[][5] = {
-        {"oo....", "oo....", "oo....", "oo....", "oooooo"},
-        {"oooooo", "..oo..", "..oo..", "..oo..", "..oo.."}};
-    static constexpr uint32_t colors[] = {0, 0xffb4e987, 0xffb6dcfc, 0xfffad5ee};
-    const auto &letter = letters[settings.character == 1 ? 0 : 1];
-    for (int y = 0; y < 5; ++y)
-        for (int x = 0; x < 6; ++x)
-            out[(top + y) * width + left + 21 + x] = letter[y][x] == 'o' ? colors[settings.character] : HudBand;
+    if (top) paint_badge_letter(out, width, left + 21, top, settings.character);
 }
 
 // "2P [Start] JOIN" in the status bar's letters while player 2 could drop in: in the gap between the
-// modern HUD's panels when it fits, else over the top of the picture on the band's color.
+// split panels when it fits, else over the top of the picture, on the band's color or, with the floating
+// HUD, in an ink outline like its digits.
 void draw_join_hint(uint32_t *out, int width) {
     if (coop.enabled || cyc_cycle_count() >= join_hint_until) return;
     static const smb3::HintArt art = smb3::hint_art(rom, false);
     const char *label = smb3_text("JOIN", "UNIRSE");
     const int total = 16 + 6 + 19 + 6 + 8 * static_cast<int>(std::strlen(label));
     const int gap_left = 6 + 160, gap_right = width - 6 - 88;
-    const bool in_band = settings.modern_hud && gap_right - gap_left >= total + 8;
+    const bool in_band = settings.hud == smb3::HudPanels && gap_right - gap_left >= total + 8;
     const int x = in_band ? (gap_left + gap_right - total) / 2 : (width - total) / 2, y = in_band ? 206 : 6;
     auto put = [&](int px, int py, uint32_t c) { if (px >= 0 && px < width && py >= 0 && py < Height) out[py * width + px] = c; };
-    if (!in_band)
+    if (!in_band && !hud_floats())
         for (int py = y - 3; py < y + 14; ++py)
             for (int px = x - 4; px < x + total + 4; ++px) put(px, py, HudBand);
     auto text = [&](int px, const char *letters) {
         for (; *letters; ++letters, px += 8) {
             const auto glyph = smb3::menu_glyph(rom, static_cast<unsigned char>(*letters));
-            for (int gy = 0; gy < 8; ++gy)
-                for (int gx = 0; gx < 8; ++gx) if (glyph[(gy + 2) * 8 + gx]) put(px + gx, y + 1 + gy, 0xfffff9eb);
+            auto ink = [&](int gx, int gy) { return gx >= 0 && gx < 8 && gy >= 0 && gy < 10 && glyph[gy * 8 + gx]; };
+            for (int gy = -1; gy < 11; ++gy)
+                for (int gx = -1; gx < 9; ++gx) {
+                    if (ink(gx, gy)) put(px + gx, y - 1 + gy, 0xfffff9eb);
+                    else if (hud_floats() && (ink(gx - 1, gy) || ink(gx + 1, gy) || ink(gx, gy - 1) || ink(gx, gy + 1)))
+                        put(px + gx, y - 1 + gy, HudBand);
+                }
         }
     };
     text(x, "2P");
@@ -950,7 +1034,198 @@ void draw_join_hint(uint32_t *out, int width) {
     text(x + 47, label);
 }
 
+// The status bar as the PPU shows it under the playfield: its tiles, the picture line of its first row,
+// and the color of each CHR value, taken from the picture so the panels follow the ROM's fades.
+struct StatusBar {
+    smb3::StatusTiles tiles{};
+    std::array<uint32_t, 4> colors{};
+    int top = -1;
+};
+
+unsigned status_value(uint8_t tile, int x, int y) {
+    if (rom.size() != 393216) return smb3::StatusInk;
+    return smb3::tile_pixel(rom.data() + ChrStart + (smb3::StatusChrBank + tile / 64) * 1024 + tile % 64 * 16, x, y);
+}
+
+StatusBar read_status_bar(const uint32_t *native) {
+    StatusBar bar;
+    // The first line showing row 24 with the bar's corner in it. Water levels show row 24 of the other
+    // nametable, their pond, just above the bar.
+    auto table = [](int line) {
+        return static_cast<uint16_t>((cyc_render_line_scroll_y(line) >= Height ? 0x2800 : 0x2000) |
+                                     (cyc_render_line_scroll_x(line) & 256 ? 0x400 : 0));
+    };
+    for (int y = PlayfieldHeight; y < Height && bar.top < 0; ++y) {
+        const int scroll = cyc_render_line_scroll_y(y);
+        if (scroll % Height / 8 == 24 && cyc_render_nametable(table(y) + 24 * 32 + 1) == smb3::FrameTopLeft)
+            bar.top = y - scroll % 8;
+    }
+    if (bar.top < 0 || bar.top + smb3::StatusRows * 8 > Height) return {};
+    for (int row = 0; row < smb3::StatusRows; ++row) {
+        // A row's middle line: the split's first line can carry a stray horizontal scroll.
+        const uint16_t base = table(bar.top + row * 8 + 4);
+        for (int column = 0; column < smb3::StatusColumns; ++column)
+            bar.tiles[row * smb3::StatusColumns + column] = cyc_render_nametable(base + (24 + row) * 32 + column);
+    }
+    if (smb3::status_tile(bar.tiles, 0, 1) != smb3::FrameTopLeft) return {};
+    // The top frame's tiles hold all three values. The most common color of each wins: in levels the
+    // first line still shows the playfield's backdrop.
+    std::array<std::unordered_map<uint32_t, int>, 4> counts;
+    for (int y = std::max(0, PlayfieldHeight - bar.top); y < 8; ++y)
+        for (int x = 8; x < 24; ++x) {
+            const unsigned value = status_value(smb3::status_tile(bar.tiles, 0, x / 8), x % 8, y);
+            const uint32_t color = hud_color(native[(bar.top + y) * NativeWidth + x]);
+            if (++counts[value][color] > counts[value][bar.colors[value]] || !bar.colors[value]) bar.colors[value] = color;
+        }
+    return bar;
+}
+
+// Each player's color fills the lit arrows and P of their meter in co-op: Mario, Luigi, Toad, Toadette.
+uint32_t player_hud_color(int character) {
+    static constexpr uint8_t colors[] = {0x16, 0x2a, 0x12, 0x25};
+    return smb3::sprite_color(colors[std::clamp(character, 0, 3)]);
+}
+
+// The end-of-level cards in the bar's frame. The black around the frame shows the scene, and the cards
+// cast the remaster's shadow.
+void draw_cards(uint32_t *out, int width, int left, int top, const smb3::TilePanel &panel, const StatusBar &bar) {
+    const int w = panel.columns * 8, h = panel.rows * 8;
+    std::vector<uint8_t> values(w * h);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) values[y * w + x] = status_value(panel.at(y / 8, x / 8), x % 8, y % 8);
+    const auto outside = smb3::panel_outside(values, w, h);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            const int px = left + x, py = top + y;
+            if (px < 0 || px >= width || py < 0 || py >= Height) continue;
+            const bool shaded = settings.shadows && x >= 2 && y >= 2 && !outside[(y - 2) * w + x - 2];
+            if (!outside[y * w + x]) out[py * width + px] = bar.colors[values[y * w + x]];
+            else if (shaded) out[py * width + px] = smb3::blend(out[py * width + px], 0x66000000);
+        }
+}
+
+// Status bar tiles without the bar's panel, whose color shows the scene. The bar's digits and letters are
+// white inside its ink, and the P-meter keeps its colors. The thin $ and x are ink alone: they become a
+// gold $ and a white x in an ink outline. In co-op a player's lit arrows and P take their character's
+// color, and their badge their initial.
+void draw_hud_text(uint32_t *out, int width, int left, int top, const smb3::TilePanel &text, const StatusBar &bar,
+                   const std::array<int, 2> &characters, bool tint) {
+    const int w = text.columns * 8, h = text.rows * 8;
+    std::vector<uint32_t> layer(w * h, 0);
+    std::vector<uint8_t> outlined(w * h, 0);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            const uint8_t tile = text.at(y / 8, x / 8);
+            const int who = text.owner[(y / 8) * text.columns + x / 8], i = y * w + x;
+            const unsigned value = status_value(tile, x % 8, y % 8);
+            if (value == smb3::StatusPanel) continue;
+            if (tile == smb3::CoinSign || tile == smb3::TimesSign) {
+                layer[i] = tile == smb3::CoinSign ? smb3::sprite_color(0x27) : bar.colors[smb3::StatusWhite];
+                outlined[i] = 1;
+            } else {
+                const bool lit = tile == 0xee || tile == 0x2c || tile == 0x2d;
+                layer[i] = tint && who >= 0 && lit && value == smb3::StatusWhite ? player_hud_color(characters[who]) :
+                    bar.colors[value];
+            }
+        }
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            const int px = left + x, py = top + y;
+            if (px < 0 || px >= width || py < 0 || py >= Height) continue;
+            bool edge = false;
+            for (int dy = -1; dy <= 1 && !layer[y * w + x]; ++dy)
+                for (int dx = -1; dx <= 1; ++dx)
+                    if (x + dx >= 0 && x + dx < w && y + dy >= 0 && y + dy < h && outlined[(y + dy) * w + x + dx]) edge = true;
+            if (layer[y * w + x]) out[py * width + px] = layer[y * w + x];
+            else if (edge) out[py * width + px] = bar.colors[smb3::StatusInk];
+        }
+    for (int row = 0; row < text.rows; ++row)
+        for (int column = 0; column < text.columns; ++column) {
+            const int who = text.owner[row * text.columns + column];
+            if (who >= 0 && text.at(row, column) == smb3::BadgeLeft)
+                paint_badge_letter(out, width, left + column * 8 + 5, top + row * 8 + 2, characters[who]);
+        }
+}
+
+// An inventory item in the colors the ROM gives the highlighted one: two 8 x 16 sprites from InvItem's tables
+// (left tile at $54B1, right tile at $54BE, its attributes at $54CB, the item's color at $34514).
+std::array<uint32_t, 16 * 16> item_icon(unsigned item) {
+    std::array<uint32_t, 16 * 16> icon{};
+    if (rom.size() != 393216 || item < 1 || item > 13) return icon;
+    const uint8_t tiles[] = {rom[0x54b1 + item], rom[0x54be + item]};
+    const bool mirrored = rom[0x54cb + item] & 0x40;
+    const uint32_t colors[] = {0, smb3::sprite_color(0x30), smb3::sprite_color(rom[0x34514 + item] & 63), smb3::sprite_color(0x0f)};
+    for (int half = 0; half < 2; ++half) {
+        if (tiles[half] < 0x80 || tiles[half] >= 0xc0) continue;
+        for (int y = 0; y < 16; ++y) {
+            const uint8_t *chr = rom.data() + ChrStart + smb3::ItemIconChrBank * 1024 + ((tiles[half] & 0xfe) + y / 8 - 0x80) * 16;
+            for (int x = 0; x < 8; ++x) {
+                icon[y * 16 + half * 8 + x] = colors[smb3::tile_pixel(chr, half && mirrored ? 7 - x : x, y % 8)];
+            }
+        }
+    }
+    return icon;
+}
+
+// The item whose icon starts with this tile in the inventory's table at $3427C (four tiles per item).
+unsigned inventory_item(uint8_t tile) {
+    for (unsigned item = 1; rom.size() == 393216 && item <= 13; ++item)
+        if (rom[0x3427c + item * 4] == tile) return item;
+    return 0;
+}
+
+void draw_floating_hud(uint32_t *out, int width, int origin, const uint32_t *native, bool inventory, const uint8_t *ram,
+                       bool level) {
+    const StatusBar bar = read_status_bar(native);
+    if (bar.top < 0) return;
+    // The corners keep the last normal bar while the power selector replaces it.
+    static smb3::StatusTiles normal{};
+    static bool have_normal = false;
+    if (smb3::status_bar_normal(bar.tiles)) {
+        normal = bar.tiles;
+        have_normal = true;
+    }
+    static_assert(smb3::CoopRam[20] == 0x3dd, "Player_Power is the partner's twentieth byte");
+    const bool pair = level && coop.enabled && coop.present;
+    const auto lead = smb3::p_meter_tiles(ram[0x3dd], ram[0x15]), partner = smb3::p_meter_tiles(coop.partner[20], ram[0x15]);
+    std::vector<std::array<uint8_t, 8>> meters{lead};
+    if (pair) meters = coop.partner_is_p1 ? std::vector{partner, lead} : std::vector{lead, partner};
+    const std::array<int, 2> characters{settings.character, player2_character()};
+    if (have_normal) {
+        const auto hud = smb3::floating_hud(normal, level, meters);
+        const auto places = smb3::floating_places(width, hud);
+        draw_hud_text(out, width, places.left.left, places.left.top, hud.left, bar, characters, pair);
+        // The lives' badge shows player 1's initial while it is their turn, as on the bar (draw_badge).
+        if (settings.character && !(ram[0x726] & 1))
+            paint_badge_letter(out, width, places.left.left + 5, places.left.top + (hud.left.rows - 1) * 8 + 2, settings.character);
+        draw_hud_text(out, width, places.right.left, places.right.top, hud.right, bar, characters, false);
+        draw_cards(out, width, places.cards.left, places.cards.top, hud.cards, bar);
+    }
+    if (!inventory || !ram[0x5f2] || ram[0x3e6] != 4) return; // Inventory_Open; $03E6 is 1-3 while it flips, 4 once open
+    // The power selector's items, each in its colors, along the bottom edge in the NES's columns. The
+    // highlighted one (InvHilite_X, $03E8) has a white outline.
+    const int highlighted = (ram[0x3e8] - 72) / 24, top = Height - 20;
+    for (int slot = 0; slot < 7; ++slot) {
+        const int left = origin + (9 + slot * 3) * 8;
+        const auto icon = item_icon(inventory_item(smb3::status_tile(bar.tiles, 1, 9 + slot * 3)));
+        auto at = [&](int x, int y) { return x >= 0 && x < 16 && y >= 0 && y < 16 && icon[y * 16 + x]; };
+        for (int y = -1; y < 17; ++y)
+            for (int x = -1; x < 17; ++x) {
+                const int px = left + x, py = top + y;
+                if (px < 0 || px >= width || py < 0 || py >= Height) continue;
+                if (at(x, y)) out[py * width + px] = icon[y * 16 + x];
+                else if (slot == highlighted && (at(x - 1, y) || at(x + 1, y) || at(x, y - 1) || at(x, y + 1)))
+                    out[py * width + px] = bar.colors[smb3::StatusWhite];
+            }
+    }
+}
+
 void draw_status_bar(uint32_t *out, int width, int origin, const uint32_t *native, bool inventory, const uint8_t *ram) {
+    if (hud_floats()) {
+        // Levels show the P-meter; the map and the bonus games (tilesets 15-17) the world and lives.
+        draw_floating_hud(out, width, origin, native, inventory, ram, ram[0x70a] > 0 && ram[0x70a] < 15);
+        return;
+    }
     if (inventory) {
         // The flip and the chest reward both travel across a single continuous panel.
         for (int y = PlayfieldHeight; y < Height; ++y) {
@@ -963,7 +1238,7 @@ void draw_status_bar(uint32_t *out, int width, int origin, const uint32_t *nativ
         draw_badge(out, width, origin, native, ram);
         return;
     }
-    if (!settings.modern_hud) { // The NES status bar in one piece, centered on the band.
+    if (settings.hud == smb3::HudClassic) { // The NES status bar in one piece, centered on the band.
         std::fill_n(out + PlayfieldHeight * width, (Height - PlayfieldHeight) * width, HudBand);
         for (int y = PlayfieldHeight; y < Height; ++y)
             for (int x = 8; x < NativeWidth; ++x) out[y * width + origin + x] = hud_color(native[y * NativeWidth + x]);
@@ -1035,7 +1310,7 @@ unsigned palette_fade_light() {
 
 // A darker copy of the scenery below and to the right of a floating board or panel.
 void drop_shadow(uint32_t *out, int width, int left, int top, int right, int bottom) {
-    for (int y = std::max(0, top + 4); y < std::min(PlayfieldHeight, bottom + 4); ++y)
+    for (int y = std::max(0, top + 4); y < std::min(Height, bottom + 4); ++y)
         for (int x = std::max(0, left + 4); x < std::min(width, right + 4); ++x)
             out[y * width + x] = smb3::blend(out[y * width + x], 0x5a141c24);
 }
@@ -1056,18 +1331,24 @@ void draw_map(uint32_t *out, int width, int origin, const uint32_t *native, cons
     const uint32_t ground_color = recolor(ground);
     // The remastered board floats over its world's scenery and follows the ROM's palette fades.
     const unsigned light = palette_fade_light();
+    const int drop = panel_drop();
+    uint32_t *const board = out + drop * width;
     if (settings.enhanced) {
         const int world = std::min<int>(ram[0x727], 7);
         const int tick = static_cast<int>((cyc_cycle_count() / 29781) & 0x3fffffff);
-        backdrop(out, width, camera_x(ram) - origin, 239, smb3::level_backdrop(world, 0, 0, 0, 0x21, 0), tick);
-        drop_shadow(out, width, origin + 9, 25, origin + 245, 188);
+        backdrop(out, width, camera_x(ram) - origin, 239, smb3::level_backdrop(world, 0, 0, 0, 0x21, 0), tick, scene_lift());
+        drop_shadow(board, width, origin + 9, 25, origin + 245, 188);
     }
+    for (int y = 0; hud_floats() && y < Height; ++y)
+        if (y < drop || y >= drop + PlayfieldHeight)
+            for (int x = 0; x < width; ++x)
+                out[y * width + x] = settings.enhanced ? smb3::dim(out[y * width + x], light) : 0xffffedca;
     std::vector<uint8_t> decoration(width * PlayfieldHeight, 0);
     for (int y = 0; y < PlayfieldHeight; ++y)
         for (int x = 0; x < width; ++x) {
             const int source_x = x - origin;
             const bool shadow = source_x >= 13 && source_x < 249 && y >= 29 && y < 192;
-            uint32_t pixel = !settings.enhanced ? (shadow ? 0xffd4b89a : 0xffffedca) : smb3::dim(out[y * width + x], light);
+            uint32_t pixel = !settings.enhanced ? (shadow ? 0xffd4b89a : 0xffffedca) : smb3::dim(board[y * width + x], light);
             if (source_x >= 10 && source_x < 246 && y >= 26 && y < 190) pixel = smb3::dim(0xffe4b18a, light);
             if (source_x >= 12 && source_x < 244 && y >= 28 && y < 188) pixel = smb3::dim(0xff292823, light);
             if (source_x >= 14 && source_x < 242 && y >= 30 && y < 186) pixel = ground_color;
@@ -1076,9 +1357,9 @@ void draw_map(uint32_t *out, int width, int origin, const uint32_t *native, cons
                 pixel = recolor(source);
                 decoration[y * width + x] = source != ground;
             }
-            out[y * width + x] = pixel;
+            board[y * width + x] = pixel;
         }
-    if (settings.shadows) smb3::shadow(out, width, PlayfieldHeight, decoration, 2, 3);
+    if (settings.shadows) smb3::shadow(board, width, PlayfieldHeight, decoration, 2, 3);
     auto &sprites = sprite_layer;
     sprites.assign(width * PlayfieldHeight, 0);
     const uint8_t *data = oam();
@@ -1154,8 +1435,8 @@ void draw_map(uint32_t *out, int width, int origin, const uint32_t *native, cons
             }
         }
     }
-    if (settings.shadows) smb3::shadow(out, width, PlayfieldHeight, sprites);
-    for (size_t i = 0; i < sprites.size(); ++i) if (sprites[i]) out[i] = sprites[i];
+    if (settings.shadows) smb3::shadow(board, width, PlayfieldHeight, sprites);
+    for (size_t i = 0; i < sprites.size(); ++i) if (sprites[i]) board[i] = sprites[i];
     draw_hud(out, width, origin, native, inventory_visible(ram), ram);
 }
 
@@ -1527,19 +1808,23 @@ int compose_game(uint32_t *out, int width, int height, int native_x0, const uint
                 panel_top = std::min(panel_top, y);
                 panel_bottom = std::max(panel_bottom, y + 1);
             }
-    if (bonus_scene) std::fill_n(out, width * PlayfieldHeight, GoalBlack);
+    // With the floating HUD the playfield sits on the picture's bottom edge (the bonus games' panel in the
+    // middle), and the room goes on above it.
+    const int lift = bonus_panel ? panel_drop() : scene_lift();
+    if (bonus_scene) std::fill_n(out, width * scene_height(), GoalBlack);
     else {
-        if (settings.enhanced) backdrop(out, width, camera - origin, horizontal ? ram[0x543] : 239, style, tick);
+        if (settings.enhanced)
+            backdrop(out, width, camera - origin, horizontal ? ram[0x543] : 239, style, tick, scene_lift());
         else {
-            std::fill_n(out, width * PlayfieldHeight, smb3::color(background_color));
+            std::fill_n(out, width * scene_height(), smb3::color(background_color));
             ambient_particles(out, width, camera - origin, tick, style.atmosphere);
         }
         if (light < 255) // Fully dark, it takes the black the native picture shows.
             for (int i = 0; i < width * Height; ++i) out[i] = light ? smb3::dim(out[i], light) : smb3::color(0x0f);
         if (settings.enhanced && panel_left < panel_right)
-            drop_shadow(out, width, origin + panel_left, panel_top, origin + panel_right, panel_bottom);
+            drop_shadow(out, width, origin + panel_left, panel_top + lift, origin + panel_right, panel_bottom + lift);
     }
-    const int rows = level ? PlayfieldHeight : Height;
+    const int rows = level ? scene_height() : Height;
     static std::vector<uint8_t> opaque;
     static std::vector<uint32_t> terrain, water;
     opaque.assign(width * rows, 0);
@@ -1612,11 +1897,15 @@ int compose_game(uint32_t *out, int width, int height, int native_x0, const uint
                 }
             }
         }
-        for (int y = 0; y < PlayfieldHeight; ++y) {
-            const int raster_y = cyc_render_line_scroll_y(y);
+        for (int row = 0; row < rows; ++row) {
+            // Rows above the playfield continue its scroll upward, into the room's rows above the camera.
+            const int y = row - lift;
+            const int raster_y = y < 0 ? cyc_render_line_scroll_y(0) + y : cyc_render_line_scroll_y(y);
             const bool fixed_water = y >= water_line;
-            // The IRQ displays pond tiles here. Continue the room behind that water strip.
-            const int wy = fixed_water ? ordinary_y + y : raster_y;
+            // The IRQ displays pond tiles here. Continue the room behind that water strip. Above the room's top
+            // edge its first row repeats: open sky stays open, a ceiling goes on up.
+            int wy = fixed_water ? ordinary_y + y : raster_y;
+            if (wy < 0) wy &= 15;
             const bool room_row = wy >= 0 && wy < LevelRows * 16;
             if (!fixed_water && !room_row) continue;
             const bool wave_row = fixed_water && y - water_line < 8 && raster_y < LevelRows * 16;
@@ -1634,14 +1923,14 @@ int compose_game(uint32_t *out, int width, int height, int native_x0, const uint
                 const bool fill = closed_room && room_row && (outside || smb3::room_void(tileset, id));
                 if (fill) id = king_room ? smb3::king_room_wall(cart + level_tile_address(0, wy), wx & 16) : room_wall;
                 if (settings.enhanced && !outside && (wy & 15) == 0 && id == 0x94 && smb3::lava_tile(tileset, id))
-                    lava_tops.push_back({x - (wx & 15), y, wx / 16});
+                    lava_tops.push_back({x - (wx & 15), row, wx / 16});
                 const auto *tile = room_row ? &metatile(id, edge >= 0 && wx >= edge) : nullptr;
                 const unsigned wave = wave_row && !outside ? cart[level_tile_address(wx, raster_y)] : 0;
                 // The added wall fades a little with its distance from the room.
                 const int distance = wx < 0 ? -wx : std::max(0, wx - end + 1);
                 const unsigned fill_light = 255 - std::min(distance, 160) * 3 / 5;
                 for (int j = 0; j < count; ++j) {
-                    const int dest = y * width + x + j;
+                    const int dest = row * width + x + j;
                     uint32_t liquid = fixed_water ? water_body : 0;
                     if (tile) {
                         const uint32_t pixel = fill ? smb3::dim(tile->pixels[texel + j], fill_light) : tile->pixels[texel + j];
@@ -1654,7 +1943,7 @@ int compose_game(uint32_t *out, int width, int height, int native_x0, const uint
                         liquid = smb3::water_overlay(smb3::WaterTile::Wave, value, raster_y & 15, water_body, water_crest);
                     }
                     if (liquid) {
-                        if (water.empty()) water.resize(width * PlayfieldHeight);
+                        if (water.empty()) water.resize(width * rows);
                         water[dest] = liquid;
                     }
                 }
@@ -1685,7 +1974,7 @@ int compose_game(uint32_t *out, int width, int height, int native_x0, const uint
     lava_glow(out, width, lava_tops, light);
     const uint32_t native_black = cyc_render_color_value(0x0f);
     const bool overlays_only = rebuild && !bonus_scene;
-    for (int y = 0; y < rows; ++y) {
+    for (int y = 0; y < (level ? PlayfieldHeight : rows) && y + lift < Height; ++y) { // Below a level's playfield is the status bar
         const int wy = cyc_render_line_scroll_y(y);
         // The normal result writes the two lines and the card into rows 4 through 9 of $2800.
         const bool result_row = result_text && wy >= Height + 4 * 8 && wy < Height + 10 * 8;
@@ -1699,7 +1988,7 @@ int compose_game(uint32_t *out, int width, int height, int native_x0, const uint
             // Text boxes cover the room, backdrop pixels included.
             const bool box = (dialogue_row && x >= 8 * 8 && x < 25 * 8) || (written_row && written[source]);
             if (overlays_only && !box && !(result_row && !dialogue_row && background[source] != native_black)) continue;
-            const int dest = y * width + origin + x;
+            const int dest = (y + lift) * width + origin + x;
             const bool in_panel = x >= panel_left && x < panel_right && y >= panel_top && y < panel_bottom;
             if (bonus_panel && !in_panel) continue;
             if (box || !level || native_opaque[source]) {
@@ -1710,13 +1999,18 @@ int compose_game(uint32_t *out, int width, int height, int native_x0, const uint
             }
         }
     }
-    if (settings.shadows && level) smb3::shadow(out, width, PlayfieldHeight, opaque);
+    if (settings.shadows && level) smb3::shadow(out, width, rows, opaque);
     for (size_t i = 0; i < terrain.size(); ++i) {
         if (terrain[i] >> 24 == 255) out[i] = terrain[i];
         else if (terrain[i] >> 24) out[i] = smb3::blend(out[i], terrain[i]);
     }
     if (settings.particles) lava_embers(out, width, lava_tops, tick, light);
-    if (level) draw_sprites(out, width, origin, ram, opaque);
+    if (level) {
+        // The sprites are drawn from the playfield's first row, and in the scene's rows above it.
+        sprite_ceiling = lift;
+        draw_sprites(out + lift * width, width, origin, ram, opaque.data() + lift * width);
+        sprite_ceiling = 0;
+    }
     for (size_t i = 0; i < water.size(); ++i)
         if (water[i]) out[i] = smb3::blend(out[i], water[i]);
     if (level || bonus_panel) draw_hud(out, width, native_x0, native, toad_house && inventory_visible(ram), ram);

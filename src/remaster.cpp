@@ -166,6 +166,7 @@ int actor_draw_start(uint16_t) {
 int actor_draw_end(uint16_t) {
     const int handled = smb3::actor_drawing(cyc_cpu_ram(), true, false);
     smb3::coop_object_end(cyc_cpu_ram());
+    smb3::capture_actor_above(cyc_cpu_ram());
     return handled;
 }
 int coop_player_hook(uint16_t site) { return smb3::coop_player_update(cyc_cpu_ram(), site); }
@@ -223,6 +224,8 @@ void state_loaded(void *) {
     invalidate_frame_snapshot();
     smb3::extra_sprites = {};
     smb3::displayed_extra_sprites = {};
+    smb3::top_sprites.clear();
+    smb3::displayed_top_sprites.clear();
     smb3::drawing_actor = -1;
     reset_screen_effects();
     smb3::coop.pass = smb3::CoopPass::Idle; // States are taken between frames.
@@ -255,6 +258,11 @@ bool option(void *, const char *name, const char *value) {
     if (!std::strcmp(name, "--graphics")) {
         if (!std::strcmp(value, "classic")) { settings.enhanced = 0; return true; }
         if (!std::strcmp(value, "remastered")) { settings.enhanced = 1; return true; }
+    }
+    if (!std::strcmp(name, "--hud")) {
+        static constexpr const char *styles[] = {"classic", "panels", "floating"};
+        for (int style = 0; style < 3; ++style)
+            if (!std::strcmp(value, styles[style])) { settings.hud = style; return true; }
     }
     if (!std::strcmp(name, "--aspect")) {
         if (!std::strcmp(value, "native")) return smb3::set_view(nullptr, 0);
@@ -327,6 +335,8 @@ void power_on(void *) {
     for (const auto &hook : FunctionHooks) nes_mod_set_function_hook_enabled(hook.id, 1);
     smb3::extra_sprites = {};
     smb3::displayed_extra_sprites = {};
+    smb3::top_sprites.clear();
+    smb3::displayed_top_sprites.clear();
     smb3::drawing_actor = -1;
     cyc_render_set_compositor(compose, nullptr);
     cyc_render_set_stock_compositing(true);
@@ -454,7 +464,7 @@ void practice_restore_campaign() {
 }
 
 const char *const Styles[] = {"Classic NES", "Remastered"};
-const char *const HudStyles[] = {"Classic", "Remastered"};
+const char *const HudStyles[] = {"Classic", "Remastered", "Floating"};
 const char *const StarStyles[] = {"Classic", "Rainbow"};
 const char *const Languages[] = {"English", "Español"};
 const RecompRuntimeUiItem MenuItems[] = {
@@ -476,8 +486,8 @@ const RecompRuntimeUiItem MenuItems[] = {
      RECOMP_RUNTIME_UI_BOOL, 0, 1, 1, nullptr, 0, nullptr},
     {"smb3.parallax", "Remastered", "Parallax", "Far scenery scrolls slower than the ground.",
      RECOMP_RUNTIME_UI_BOOL, 0, 1, 1, nullptr, 0, nullptr},
-    {"smb3.hud", "Remastered", "HUD", "Split panels at the screen edges, or the NES status bar.",
-     RECOMP_RUNTIME_UI_CHOICE, 0, 1, 1, HudStyles, 2, nullptr},
+    {"smb3.hud", "Remastered", "HUD", "The NES status bar, split panels at the screen edges, or panels over the whole picture.",
+     RECOMP_RUNTIME_UI_CHOICE, 0, 2, 1, HudStyles, 3, nullptr},
     {"smb3.star", "Remastered", "Star effect", "Colors of the player during star power.",
      RECOMP_RUNTIME_UI_CHOICE, 0, 1, 1, StarStyles, 2, nullptr},
     {"smb3.practice", "Practice", "Tools", "Test powers, lives, and levels.",
@@ -489,7 +499,7 @@ int menu_get(void *, const RecompRuntimeUiItem *item, int *value) {
     else if (!std::strcmp(item->key, "smb3.shadows")) *value = settings.shadows;
     else if (!std::strcmp(item->key, "smb3.particles")) *value = settings.particles;
     else if (!std::strcmp(item->key, "smb3.parallax")) *value = settings.parallax;
-    else if (!std::strcmp(item->key, "smb3.hud")) *value = settings.modern_hud;
+    else if (!std::strcmp(item->key, "smb3.hud")) *value = settings.hud;
     else if (!std::strcmp(item->key, "smb3.star")) *value = settings.rainbow_star;
     else if (!std::strcmp(item->key, "smb3.music_volume")) *value = settings.music_volume;
     else if (!std::strcmp(item->key, "smb3.effects_volume")) *value = settings.effects_volume;
@@ -514,7 +524,7 @@ int menu_set(void *, const RecompRuntimeUiItem *item, int value) {
     else if (!std::strcmp(item->key, "smb3.shadows")) settings.shadows = value;
     else if (!std::strcmp(item->key, "smb3.particles")) settings.particles = value;
     else if (!std::strcmp(item->key, "smb3.parallax")) settings.parallax = value;
-    else if (!std::strcmp(item->key, "smb3.hud")) settings.modern_hud = value;
+    else if (!std::strcmp(item->key, "smb3.hud")) settings.hud = value;
     else if (!std::strcmp(item->key, "smb3.star")) settings.rainbow_star = value;
     else return 0;
     cyc_render_frame_done();
@@ -700,6 +710,7 @@ const CycHostOption Options[] = {
     {"--character", true, "mario | luigi | toad | toadette (look)"},
     {"--graphics", true, "classic | remastered"},
     {"--aspect", true, "native | 16:9 | fit"},
+    {"--hud", true, "classic | panels | floating"},
     {"--skip-selection", false, "Skip character selection (automated tests)"},
     {"--coop", false, "Two players at once: controller 2 controls the partner"},
     {"--partner", true, "mario | luigi | toad | toadette (player 2 in co-op)"},
@@ -710,6 +721,9 @@ const CycHostOption Options[] = {
 
 void begin_frame(void *context) {
     smb3_audio_set_volumes(settings.music_volume, settings.effects_volume);
+    // The floating HUD lifts horizontal levels' playfield 48 rows: things above it are drawn there.
+    const uint8_t *ram = cyc_cpu_ram();
+    smb3::sprite_lift = settings.hud == smb3::HudFloating && ram[0x70a] > 0 && ram[0x70a] < 15 && !ram[0x3ef] ? 48 : 0;
     frame_begin(context);
 }
 

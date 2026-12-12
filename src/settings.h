@@ -4,6 +4,8 @@
 
 namespace smb3 {
 
+enum HudStyle { HudClassic, HudPanels, HudFloating };
+
 struct Settings {
     int character = 0;
     int partner = 1;
@@ -12,7 +14,7 @@ struct Settings {
     int view = 2;
     int particles = 1;
     int parallax = 1;
-    int modern_hud = 1;
+    int hud = HudFloating;
     int rainbow_star = 0;
     int music_volume = 100;
     int effects_volume = 100;

@@ -163,12 +163,12 @@ def main():
     for character in characters:
         name = f"leaf-poof-{character}"
         memory = out / f"{name}.bin"
-        run(name, ["--load-state", leaf_state, "--input", leaf_route, "--frames", 463,
+        run(name, ["--load-state", leaf_state, "--input", leaf_route, "--frames", 463, "--hud", "panels",
                    "--character", character, "--frame-log", memory, "--frame-log-frames", "462:462",
                    "--present-out", out / f"{name}.png"])
         ram = cpu_ram_from_log(memory)
         assert ram[0x554] and ram[0xed] == 3, "The leaf did not trigger the native transformation"
-        # The playfield must match Mario's; the status bar shows each character's own badge.
+        # The playfield (rows 0-191 with the panels HUD) must match Mario's; the bar shows each character's badge.
         assert png_rows(out / f"{name}.png")[:192] == png_rows(out / "leaf-poof-mario.png")[:192], \
             f"{character}'s sprite covered the transformation smoke"
     print(f"Transformation smoke visible for all {len(characters)} characters.", flush=True)
@@ -226,6 +226,27 @@ def main():
         run(name, ["--load-state", state, "--frames", 452, "--aspect", aspect,
                    "--present-size", "1680x720", "--present-out", out / f"{name}.png"])
         assert size(out / f"{name}.png") == expected
+
+    # The floating HUD: the playfield sits on the bottom edge, the room goes on above it, and the HUD floats there.
+    for hud in ("panels", "floating"):
+        run(f"hud-{hud}", ["--load-state", state, "--frames", 452, "--hud", hud, "--aspect", "16:9",
+                           "--present-out", out / f"hud-{hud}.png"])
+    panels, floating = png_rows(out / "hud-panels.png"), png_rows(out / "hud-floating.png")
+    channels = len(panels[0]) // 426
+    def pixel(rows, x, y):
+        return rows[y][x * channels:x * channels + 3]
+    band = bytes((0x11, 0x13, 0x11))
+    assert pixel(panels, 213, 236) == band and pixel(floating, 213, 236) != band, "The floating HUD kept the band"
+    assert floating[48:240] == panels[0:192], "The floating HUD changed the playfield"
+    # Every item of the inventory has its own colors, not only the highlighted one: the mushroom's red and white.
+    items = out / "inventory-items.txt"
+    items.write_text("450 POKE 7D80 01\n450 POKE 7D81 01\n452 B\n453 NONE\n", encoding="ascii")
+    run("hud-inventory", ["--load-state", map_state, "--input", items, "--frames", 520, "--hud", "floating",
+                          "--aspect", "16:9", "--present-out", out / "hud-inventory.png"])
+    icons = png_rows(out / "hud-inventory.png")
+    second = {pixel(icons, x, y) for y in range(220, 236) for x in range(85 + 96, 85 + 112)}
+    assert len(second) >= 4, "The second item is not in color"
+    print("Floating HUD: no band, the playfield on the bottom edge, and items in color.", flush=True)
     with tempfile.TemporaryDirectory(dir=out, prefix="rom-only-") as temporary:
         isolated_binary = Path(temporary) / binary.name
         shutil.copy2(binary, isolated_binary)
@@ -256,7 +277,7 @@ def main():
             assert (out / "zip-toadette.png").read_bytes() == (out / "toadette.png").read_bytes(), "The ZIP does not give the same art"
             print("Art ZIP: it installs beside the executable and gives the same picture.", flush=True)
     result = {"result": "passed", "characters": len(characters), "map_characters": len(characters),
-              "map_inventory_toggle": True, "power_state_screens": 7 * len(characters),
+              "map_inventory_toggle": True, "floating_hud": True, "power_state_screens": 7 * len(characters),
               "leaf_poof_characters": len(characters),
               "flight_and_flutter_suits": [3, 5],
               "air_throw_suits": [2, 6],

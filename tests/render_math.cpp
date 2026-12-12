@@ -2,6 +2,7 @@
 #include "backdrops.h"
 #include "characters.h"
 #include "frontend_flow.h"
+#include "hud.h"
 #include "menu_art.h"
 #include "practice.h"
 #include "resource_packs.h"
@@ -486,4 +487,62 @@ int main() {
     assert(smb3::animated_tile_color(question, 0x0f, 1, 5, 2, 0) == smb3::color(0x0f));
     assert(smb3::animated_tile_color(question, 0x27, 3, 5, 2, 0) !=
            smb3::animated_tile_color(question, 0x27, 3, 5, 2, 1));
+
+    // The floating HUD. The status bar of 1-1 as the ROM writes it at power $07.
+    smb3::StatusTiles bar{};
+    const char *const rows[] = {
+        "fca0a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a2a0a1a1a3a1a1a3a1a1a2fc",
+        "fca670717273f1feeeeeeeefefef3c3dfeecfef0a7a6fefeaafefeaafefea7fc",
+        "fca67475fbfef4fef0f0f0f0f0f0f0feedf3f0f0a7a6fefeaafefeaafefea7fc",
+        "fca8a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a5a8a4a4a9a4a4a9a4a4a5fc"};
+    for (int row = 0; row < smb3::StatusRows; ++row)
+        for (int column = 0; column < smb3::StatusColumns; ++column)
+            bar[row * smb3::StatusColumns + column] =
+                static_cast<uint8_t>(std::stoi(std::string(rows[row] + column * 2, 2), nullptr, 16));
+    assert(smb3::status_bar_normal(bar));
+    smb3::StatusTiles inventory = bar;
+    inventory[20] = smb3::FrameTop; // The inventory's long panel runs over the cards' corner
+    assert(!smb3::status_bar_normal(inventory));
+    // The meter the ROM drew for power $07, then $7F with the P lit and blinking off.
+    const auto meter = smb3::p_meter_tiles(0x07, 0);
+    assert(std::equal(meter.begin(), meter.end(), bar.begin() + 32 + 8));
+    assert(smb3::p_meter_tiles(0x7f, 0)[5] == 0xee && smb3::p_meter_tiles(0x7f, 0)[6] == 0x2c);
+    assert(smb3::p_meter_tiles(0x7f, 8)[6] == 0x3c && smb3::p_meter_tiles(0x3f, 0)[7] == 0x3d);
+    // One player: the coins ($, x, and a 0 where the bar leaves the tens blank) over the meter at the left, the
+    // score and time at the right, the cards in the ROM's frame. No other tile has a frame.
+    const auto solo = smb3::floating_hud(bar, true, {meter});
+    assert(solo.left.rows == 4 && solo.left.columns == 8);
+    assert(solo.left.at(0, 0) == smb3::CoinSign && solo.left.at(0, 1) == smb3::TimesSign && solo.left.at(0, 2) == 0xf0);
+    assert(solo.left.at(0, 4) == smb3::BlankTile && solo.left.at(1, 0) == 0xee && solo.left.at(1, 7) == 0x3d);
+    assert(solo.left.at(2, 0) == 0x70 && solo.left.at(3, 0) == smb3::BadgeLeft && solo.left.at(3, 4) == 0xf4);
+    assert(solo.right.rows == 1 && solo.right.columns == 12 && solo.right.at(0, 0) == 0xf0 && solo.right.at(0, 8) == 0xed);
+    assert(solo.cards.columns == 10 && solo.cards.rows == 4 && solo.cards.at(0, 0) == smb3::FrameTopLeft);
+    assert(smb3::p_meter_tile(0xee) && smb3::p_meter_tile(0x3d) && !smb3::p_meter_tile(0xf0));
+    // Co-op: a row per player, each meter after its badge and owned by that player.
+    const auto pair = smb3::floating_hud(bar, true, {meter, smb3::p_meter_tiles(0, 0)});
+    assert(pair.left.rows == 5 && pair.left.columns == 11);
+    assert(pair.left.at(1, 0) == smb3::BadgeLeft && pair.left.owner[1 * 11 + 0] == 0 && pair.left.owner[1 * 11 + 3] == 0);
+    assert(pair.left.at(2, 0) == smb3::BadgeLeft && pair.left.owner[2 * 11 + 3] == 1 && pair.left.at(2, 3) == 0xef);
+    assert(pair.left.owner[0 * 11 + 0] == -1 && pair.left.at(0, 5) == smb3::BlankTile && pair.left.owner[4 * 11 + 0] == -1);
+    // The map: the coins, the world and the lives; the score alone at the right.
+    const auto map = smb3::floating_hud(bar, false, {meter});
+    assert(map.left.rows == 3 && map.left.at(1, 0) == 0x70 && map.left.at(2, 0) == smb3::BadgeLeft);
+    assert(map.right.columns == 7 && map.right.at(0, 6) == 0xf0);
+    // Every row fits in the 48 rows above the lifted playfield, co-op included.
+    assert(smb3::floating_places(426, pair).left.top + pair.left.rows * 8 <= 48);
+    // The corners never meet, at the NES width and wider, co-op included.
+    for (int width : {256, 426, 568}) {
+        const auto places = smb3::floating_places(width, pair);
+        assert(places.left.left + pair.left.columns * 8 <= places.right.left);
+        assert(places.right.left + pair.right.columns * 8 <= width && places.cards.top >= places.right.top + pair.right.rows * 8);
+    }
+    // Only the ink connected to the edge is outside: a frame line keeps the ink inside it.
+    const std::vector<uint8_t> values = {
+        1, 1, 1, 1, 1,
+        1, 2, 2, 2, 1,
+        1, 2, 1, 2, 1,
+        1, 2, 2, 2, 1,
+        1, 1, 1, 1, 1};
+    const auto outside = smb3::panel_outside(values, 5, 5);
+    assert(outside[0] && outside[24] && !outside[6] && !outside[12]);
 }

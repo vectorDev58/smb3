@@ -8,6 +8,13 @@ namespace smb3 {
 constexpr int NoWorldY = -65536;
 struct ExtraSprite { int world_x = 0; uint8_t x = 0, y = 0xff, tile = 0; int world_y = NoWorldY; };
 inline std::array<ExtraSprite, 64> extra_sprites{}, displayed_extra_sprites{};
+// The floating HUD's picture goes on above the playfield for sprite_lift rows (src/compose.cpp sets it).
+// The ROM hides an actor or enemy projectile up there. A rerun of its routine with the camera that much
+// higher draws it, and its sprites in those rows are kept at world positions. The rerun is isolated: the
+// machine forgets it, and our hooks do not run in it.
+struct TopSprite { int world_x = 0, world_y = 0; uint8_t tile = 0, attributes = 0; };
+inline int sprite_lift = 0;
+inline std::vector<TopSprite> top_sprites, displayed_top_sprites;
 inline std::array<uint8_t, 256> actor_sprites_before{};
 inline std::array<uint8_t, 8> actor_specials_before{};
 inline int drawing_actor = -1;
@@ -228,6 +235,42 @@ inline int autoscroll_player(const uint8_t *ram, bool enabled) {
     return 1;
 }
 
+// Reruns `routine` with `registers` and the camera sprite_lift rows higher (and `camera_x` across), keeping
+// the sprites it draws above the playfield. near_x is the drawn thing's world X, to unwrap their X.
+inline void capture_above(uint16_t routine, CycModRegs registers, const uint8_t *ram, int camera_x, int near_x) {
+    if (!sprite_lift || cyc_mod_isolated()) return;
+    const int higher = ram[0x542] * 256 + ram[0x543] - sprite_lift;
+    std::array<uint8_t, 256> before{};
+    std::copy_n(ram + 0x200, before.size(), before.begin());
+    if (!cyc_mod_isolate_begin()) return;
+    cyc_mod_poke(0x542, uint8_t(higher >> 8)); // Level_VertScrollH, Level_VertScroll
+    cyc_mod_poke(0x543, uint8_t(higher));
+    cyc_mod_poke(0x12, uint8_t(camera_x >> 8)); // Horz_Scroll_Hi, Horz_Scroll
+    cyc_mod_poke(0xfd, uint8_t(camera_x));
+    if (cyc_mod_call(routine, &registers))
+        for (int sprite = 0; sprite < 64; ++sprite) {
+            uint8_t now[4];
+            for (int i = 0; i < 4; ++i) now[i] = cyc_mod_peek(uint16_t(0x200 + sprite * 4 + i));
+            if (now[0] >= sprite_lift || std::equal(now, now + 4, before.data() + sprite * 4)) continue;
+            top_sprites.push_back({camera_x + unwrap(now[3], near_x - camera_x), higher + now[0], now[1], now[2]});
+        }
+    cyc_mod_isolate_end();
+}
+
+// After an actor's update (Objects_YHi $88, Objects_Y $A3): above the top edge, within the lifted rows,
+// it is drawn again there. Its update routine is $CA46, with X the actor.
+inline void capture_actor_above(const uint8_t *ram) {
+    const int actor = ram[0xcd];
+    if (!sprite_lift || actor >= 8 || ram[0x661 + actor] < 2 || cyc_mod_isolated()) return;
+    const int y = int8_t(ram[0x88 + actor]) * 256 + ram[0xa3 + actor];
+    const int screen_y = y - (ram[0x542] * 256 + ram[0x543]);
+    if (screen_y >= 0 || screen_y < -sprite_lift - 48) return;
+    CycModRegs registers{};
+    cyc_mod_regs(&registers);
+    registers.x = uint8_t(actor);
+    capture_above(0xca46, registers, ram, ram[0x12] * 256 + ram[0xfd], ram[0x76 + actor] * 256 + ram[0x91 + actor]);
+}
+
 inline int actor_drawing(const uint8_t *ram, bool enabled, bool begin) {
     if (!wide_level(ram, enabled) || cyc_mod_isolated()) return 0;
     const int actor = ram[0xcd];
@@ -407,8 +450,13 @@ inline int update_projectile(const uint8_t *ram, uint16_t site, bool enabled, bo
     projectile_world = world;
     updating_projectile = !player;
     updating_player_projectile = player;
+    const CycModRegs entry = registers;
     const bool done = cyc_mod_call_commit_hooked(site, &registers);
     updating_projectile = updating_player_projectile = false;
+    // An enemy projectile (SpecialObj_YLo $05BF) whose screen Y wrapped past the playfield may be above it.
+    // Mario's own are dropped there by the ROM.
+    if (done && !player && cyc_mod_peek(id_address) && uint8_t(cyc_mod_peek(0x5bf + slot) - ram[0x543]) >= 192)
+        capture_above(site, entry, ram, local_camera, world);
     cyc_mod_poke(0x12, camera >> 8);
     cyc_mod_poke(0xfd, camera & 255);
     if (player)

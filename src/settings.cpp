@@ -34,7 +34,7 @@ void load_setting(void *, const char *key, const char *value) {
     if (!std::strcmp(key, "Shadows")) parse_bounded_integer(value, 0, 1, settings.shadows);
     if (!std::strcmp(key, "BackgroundParticles")) parse_bounded_integer(value, 0, 1, settings.particles);
     if (!std::strcmp(key, "Parallax")) parse_bounded_integer(value, 0, 1, settings.parallax);
-    if (!std::strcmp(key, "ModernHud")) parse_bounded_integer(value, 0, 1, settings.modern_hud);
+    if (!std::strcmp(key, "ModernHud")) parse_bounded_integer(value, 0, 2, settings.hud);
     if (!std::strcmp(key, "RainbowStar")) parse_bounded_integer(value, 0, 1, settings.rainbow_star);
     if (!std::strcmp(key, "MusicVolume")) parse_bounded_integer(value, 0, 100, settings.music_volume);
     if (!std::strcmp(key, "EffectsVolume")) parse_bounded_integer(value, 0, 100, settings.effects_volume);
@@ -50,7 +50,7 @@ void save_settings(void *, FILE *file) {
                  "Parallax = %d\nModernHud = %d\nRainbowStar = %d\nPresentationAspect = %d\n"
                  "MusicVolume = %d\nEffectsVolume = %d\nLanguage = %s\n",
                  settings.character, settings.partner, settings.enhanced, settings.shadows, settings.particles,
-                 settings.parallax, settings.modern_hud, settings.rainbow_star, settings.view,
+                 settings.parallax, settings.hud, settings.rainbow_star, settings.view,
                  settings.music_volume, settings.effects_volume, smb3_text("en", "es"));
 }
 
