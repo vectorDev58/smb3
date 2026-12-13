@@ -174,8 +174,8 @@ python3 tools/smb3.py source-zip
 Packages appear in `dist/`. Maintainers can push a version tag to create a draft GitHub release.
 
 ```sh
-git tag v0.6.0
-git push origin v0.6.0
+git tag v0.6.2
+git push origin v0.6.2
 ```
 
 After both builds pass, the workflow attaches both platform archives and the source ZIP to the draft. Review and publish it from **Releases** when ready.
