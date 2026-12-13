@@ -5,6 +5,8 @@
 #include <vector>
 
 int main() {
+    // SDL_Quit then closes the D-Bus connection SDL opens, which the CI's leak sanitizer would report.
+    SDL_SetHint(SDL_HINT_SHUTDOWN_DBUS_ON_QUIT, "1");
     assert(SDL_Init(SDL_INIT_EVENTS) == 0);
     SDL_Event tap{};
     tap.type = SDL_KEYDOWN;
