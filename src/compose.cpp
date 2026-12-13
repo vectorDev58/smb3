@@ -25,7 +25,25 @@ constexpr int LevelScreenTiles = LevelRows * LevelColumns;
 constexpr size_t ChrStart = 262144;
 constexpr uint8_t ResultChrBank = 0x5e;
 constexpr uint32_t GoalBlack = 0xff000000;
-std::unordered_map<uint32_t, unsigned> frame_colors;
+// The frame's ARGB colors back to their NES index. recolor looks up most of the picture's pixels, so
+// this is a small open-addressing table rather than a hash map; a color keeps the first index with it.
+struct FrameColors {
+    std::array<uint32_t, 256> keys{};
+    std::array<int16_t, 256> indices;
+    FrameColors() { clear(); }
+    static unsigned slot(uint32_t pixel) { return (pixel * 2654435761u) >> 24; }
+    void clear() { indices.fill(-1); }
+    void add(uint32_t pixel, unsigned index) {
+        unsigned i = slot(pixel);
+        for (; indices[i] >= 0; i = (i + 1) & 255) if (keys[i] == pixel) return;
+        keys[i] = pixel;
+        indices[i] = int16_t(index);
+    }
+    int find(uint32_t pixel) const {
+        for (unsigned i = slot(pixel); indices[i] >= 0; i = (i + 1) & 255) if (keys[i] == pixel) return indices[i];
+        return -1;
+    }
+} frame_colors;
 std::array<uint32_t, NativeWidth * Height> background;
 std::vector<uint32_t> sprite_layer;
 // Rows above the playfield that a level's sprites may use: the floating HUD's picture goes on there.
@@ -199,6 +217,26 @@ void backdrop_layer(uint32_t *out, int width, const Image &layer, int horizontal
     }
 }
 
+// The sky is the first layer, over the scenery's flat base color: blended there once, it is then only copied,
+// where every frame used to blend the same pixels again.
+const Image &sky_over(const Image &sky, uint32_t base, unsigned opacity) {
+    static const Image *source = nullptr;
+    static uint32_t blended_base = 0;
+    static unsigned blended_opacity = 0;
+    static Image blended;
+    if (source != &sky || blended_base != base || blended_opacity != opacity) {
+        blended = sky;
+        for (uint32_t &pixel : blended.pixels) {
+            const uint32_t alpha = (pixel >> 24) * opacity / 255;
+            pixel = alpha == 255 ? pixel : alpha ? smb3::blend(base, (pixel & 0xffffff) | alpha << 24) : base;
+        }
+        source = &sky;
+        blended_base = base;
+        blended_opacity = opacity;
+    }
+    return blended;
+}
+
 // With parallax off, every scenery layer moves with the ground, like SMB1 Remastered's setting.
 int layer_offset(int camera_left, int width, int divisor) {
     return smb3::parallax_offset(camera_left, width, settings.parallax ? divisor : 1);
@@ -247,7 +285,8 @@ void backdrop(uint32_t *picture, int width, int camera_left, int camera_y, const
     const int sky_offset = layer_offset(camera_left, width, 10) + drift;
     const bool has_sky = smb3::backdrop_frame(sky, tick, style.sky_frame_ticks).width > 0;
     if (has_sky) {
-        backdrop_layer(out, width, sky, sky_offset, style.sky_row, style.sky_opacity, tick, style.sky_frame_ticks, above, true);
+        backdrop_layer(out, width, sky_over(sky, style.base, style.sky_opacity), sky_offset, style.sky_row, 255, tick,
+                       style.sky_frame_ticks, above, true);
     } else if (style.fallback_clouds) {
         constexpr int Period = 416;
         const int offset = smb3::wrap(sky_offset, Period);
@@ -950,9 +989,9 @@ void draw_sprites(uint32_t *out, int width, int origin, const uint8_t *ram, cons
 }
 
 uint32_t recolor(uint32_t pixel, bool sprite = false) {
-    const auto found = frame_colors.find(pixel);
-    if (found == frame_colors.end()) return pixel;
-    return sprite ? smb3::sprite_color(found->second) : smb3::color(found->second);
+    const int found = frame_colors.find(pixel);
+    if (found < 0) return pixel;
+    return sprite ? smb3::sprite_color(found) : smb3::color(found);
 }
 
 bool inventory_visible(const uint8_t *ram) {
@@ -1090,10 +1129,15 @@ uint32_t player_hud_color(int character) {
 // cast the remaster's shadow.
 void draw_cards(uint32_t *out, int width, int left, int top, const smb3::TilePanel &panel, const StatusBar &bar) {
     const int w = panel.columns * 8, h = panel.rows * 8;
-    std::vector<uint8_t> values(w * h);
-    for (int y = 0; y < h; ++y)
-        for (int x = 0; x < w; ++x) values[y * w + x] = status_value(panel.at(y / 8, x / 8), x % 8, y % 8);
-    const auto outside = smb3::panel_outside(values, w, h);
+    // The cards change a few times a level: their pixels and outline are kept until then.
+    static std::vector<uint8_t> tiles, values, outside;
+    if (panel.tiles != tiles) {
+        tiles = panel.tiles;
+        values.assign(w * h, 0);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) values[y * w + x] = status_value(panel.at(y / 8, x / 8), x % 8, y % 8);
+        outside = smb3::panel_outside(values, w, h);
+    }
     for (int y = 0; y < h; ++y)
         for (int x = 0; x < w; ++x) {
             const int px = left + x, py = top + y;
@@ -1730,7 +1774,7 @@ int compose_game(uint32_t *out, int width, int height, int native_x0, const uint
     }
     if (!cyc_render_background(background.data())) return 0;
     frame_colors.clear();
-    for (unsigned color = 0; color < 64; ++color) frame_colors.emplace(cyc_render_color_value(color), color);
+    for (unsigned color = 0; color < 64; ++color) frame_colors.add(cyc_render_color_value(color), color);
     const int tileset = ram[0x70a], world = std::min<int>(ram[0x727], 7);
     bool black = true;
     for (int i = 0; i < 32; ++i)
