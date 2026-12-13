@@ -351,11 +351,13 @@ int camera_x(const uint8_t *ram) {
     return smb3::unwrap(ppu_x, next);
 }
 
-unsigned scenery_light(const uint8_t *ram) {
-    const unsigned step = std::min<unsigned>(ram[0x41d], 4);
-    if (ram[0x41b] == 1) return (4 - step) * 255 / 4;
-    if (ram[0x41b] == 3) return step * 255 / 4;
-    return 255;
+// How far the ROM's fade has dimmed the first background palette: 255 at full brightness. The
+// ROM's $041B is no guide: every fade it prepares increments it, and a fade cut short leaves it set.
+unsigned palette_fade_light() {
+    uint8_t current[4];
+    for (int i = 0; i < 4; ++i) current[i] = sprite_palette(i);
+    return frame_snapshot.valid && frame_snapshot.cart_size >= 0x1dfe ?
+        smb3::sprite_palette_light(current, frame_snapshot.cart.data() + 0x1dde) : 255;
 }
 
 int level_tile_address(int x, int y) {
@@ -671,7 +673,7 @@ unsigned tile_nes_color(const PlayerTiles &tiles, unsigned attributes, unsigned 
 void paint_player(const PlayerArt &art, const PlayerTiles &tiles, const uint8_t *ram, int who, int width,
                   const uint8_t *opaque, const uint8_t *pipe_cover = nullptr) {
     const auto colors = character_colors(who, smb3::reference_form(ram[0xed], ram[0xee]));
-    const unsigned light = scenery_light(ram);
+    const unsigned light = palette_fade_light();
     const bool star = ram[0x553] || ram[0x555];
     const bool rainbow = settings.rainbow_star && ram[0x553]; // Player_StarInv
     const int rainbow_phase = static_cast<int>((cyc_cycle_count() / 29781) & 0xffffff) * 9;
@@ -1344,14 +1346,6 @@ void draw_player_name(const uint8_t *ram) {
     }
 }
 
-// How far the ROM's fade has dimmed the first background palette: 255 at full brightness.
-unsigned palette_fade_light() {
-    uint8_t current[4];
-    for (int i = 0; i < 4; ++i) current[i] = sprite_palette(i);
-    return frame_snapshot.valid && frame_snapshot.cart_size >= 0x1dfe ?
-        smb3::sprite_palette_light(current, frame_snapshot.cart.data() + 0x1dde) : 255;
-}
-
 // A darker copy of the scenery below and to the right of a floating board or panel.
 void drop_shadow(uint32_t *out, int width, int left, int top, int right, int bottom) {
     for (int y = std::max(0, top + 4); y < std::min(Height, bottom + 4); ++y)
@@ -1838,7 +1832,7 @@ int compose_game(uint32_t *out, int width, int height, int native_x0, const uint
         smb3::level_backdrop(world, tileset, layout, ram[0x462], background_color, ram[0x73a]);
     const int tick = static_cast<int>((cyc_cycle_count() / 29781) & 0x3fffffff);
     // The scenery follows the ROM's fades, which dim the room's palette, down to a blank screen.
-    const unsigned light = std::min(level ? scenery_light(ram) : 255u, palette_fade_light());
+    const unsigned light = palette_fade_light();
     const uint8_t *native_opaque = cyc_frame_bg_opaque();
     // The panel spans every pixel of the picture that is not black. The Spade game surrounds it with
     // black tiles and hides the sliding rows' wraparound under black sprites.

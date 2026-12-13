@@ -226,6 +226,12 @@ def main():
         run(name, ["--load-state", state, "--frames", 452, "--aspect", aspect,
                    "--present-size", "1680x720", "--present-out", out / f"{name}.png"])
         assert size(out / f"{name}.png") == expected
+    # A fade the ROM cut short leaves $041B set: the scenery follows the palette, not that byte.
+    stale_fade = out / "stale-fade.txt"
+    stale_fade.write_text("450 POKE 041B 03\n", encoding="ascii")
+    run("stale-fade", ["--load-state", state, "--input", stale_fade, "--frames", 452, "--aspect", "16:9",
+                       "--present-size", "1680x720", "--present-out", out / "stale-fade.png"])
+    assert png_rows(out / "stale-fade.png") == png_rows(out / "aspect-16-9.png"), "A stale fade byte darkened the scene"
 
     # The floating HUD: the playfield sits on the bottom edge, the room goes on above it, and the HUD floats there.
     for hud in ("panels", "floating"):
